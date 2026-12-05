@@ -24,8 +24,6 @@ filePaths.forEach((filePath) => {
     $('meta[property="og:site_name"]').attr("content", bridgeMeta.title);
     $('meta[name="description"]').attr("content", bridgeMeta.description);
     $('meta[property="og:description"]').attr("content", bridgeMeta.description);
-    $('meta[property="og:image:alt"]').attr("content", bridgeMeta.previewImg.alt);
-    $('meta[property="og:image"]').attr("content", bridgeMeta.previewImg.src);
 
     writeFile(filePath, $.html(), "utf8", function (err) {
       if (err) return console.log(err);
