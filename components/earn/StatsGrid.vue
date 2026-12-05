@@ -25,15 +25,9 @@
     <EarnStatCard label="Sentry nodes" :loading="loading" :value="sentryNodesDisplay">
       <template #sub>
         <span>Active weight from Syscoin L1</span>
-        <div
-          v-tooltip="
-            'Sentry-node seniority bonuses are deployed but currently set to zero. Longer-standing nodes will earn boosted weight once enabled.'
-          "
-          class="seniority-row"
-        >
-          <ClockIcon class="h-3.5 w-3.5" aria-hidden="true" />
+        <div class="seniority-row">
           <span>Seniority boost</span>
-          <CommonBadge class="seniority-badge">Coming soon</CommonBadge>
+          <span>{{ seniorityLabel }}</span>
         </div>
       </template>
     </EarnStatCard>
@@ -41,9 +35,9 @@
 </template>
 
 <script lang="ts" setup>
-import { ClockIcon } from "@heroicons/vue/24/outline";
-
 import { zkSysFormatDuration, zkSysFormatShare, zkSysFormatTokenCompact, zkSysPeriodEmission } from "@/utils/zksysEarn";
+
+defineProps<{ seniorityLabel: string }>();
 
 const earnStore = useZkSysEarnStore();
 const { selectedNetwork } = storeToRefs(useNetworkStore());
@@ -122,11 +116,7 @@ const sentryNodesDisplay = computed(() => (networkStats.value?.activeSentryNodeC
     }
   }
   .seniority-row {
-    @apply mt-1.5 flex cursor-help items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-600;
-
-    .seniority-badge {
-      @apply text-[10px] uppercase;
-    }
+    @apply mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-neutral-500 dark:text-neutral-600;
   }
 }
 </style>

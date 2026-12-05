@@ -65,7 +65,13 @@ export const ZKSYS_GAS_TANK_ABI = parseAbi([
   "event SurplusBurned(address indexed caller, uint256 amount)",
 ]);
 
+export const ZKSYS_L1_REGISTRY_BRIDGE_ABI = parseAbi([
+  "function seniorityLevel1Bps() view returns (uint16)",
+  "function seniorityLevel2Bps() view returns (uint16)",
+]);
+
 export const ZKSYS_MEMBERSHIP_REGISTRY_ABI = parseAbi([
+  "function l1RegistryBridge() view returns (address)",
   "function member(address account) view returns ((uint32 sentryNodeCollateralHeight, uint128 sentryNodeWeight))",
   "function isActiveSentryNode(address account) view returns (bool)",
   "function activeSentryNodeCount() view returns (uint256)",
