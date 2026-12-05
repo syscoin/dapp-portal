@@ -53,7 +53,7 @@
       <CommonErrorBlock v-if="networkStatsError" @try-again="refreshNetwork">
         Getting network stats error: {{ networkStatsError.message }}
       </CommonErrorBlock>
-      <EarnStatsGrid v-else />
+      <EarnStatsGrid v-else :seniority-label="seniorityLabel" />
 
       <!-- Analytics -->
       <TypographyCategoryLabel>Analytics</TypographyCategoryLabel>
@@ -66,11 +66,7 @@
           Sentry nodes registered on Syscoin L1 receive reward weight here automatically — no staking transaction
           needed. Weight follows the same warm-up and activation flow as staked {{ stakeSymbol }}.
         </p>
-        <p class="mt-2">
-          <span class="font-medium">Seniority boost:</span> longer-standing nodes will earn extra weight based on how
-          long their collateral has been locked. The mechanism is deployed on-chain but
-          <span class="font-medium">currently disabled</span> (bonus rates set to zero) and will be enabled later.
-        </p>
+        <p class="mt-2">Longer-held collateral can earn additional reward weight at the network’s seniority rates.</p>
       </CommonContentBlock>
     </template>
   </div>
@@ -79,7 +75,10 @@
 <script lang="ts" setup>
 import { ExclamationTriangleIcon, PlusIcon } from "@heroicons/vue/24/outline";
 
+import useSentrySeniority from "@/composables/zksys/useSentrySeniority";
+
 const earnStore = useZkSysEarnStore();
+const { label: seniorityLabel, refresh: refreshSeniority } = useSentrySeniority();
 const onboardStore = useOnboardStore();
 const { isConnected } = storeToRefs(onboardStore);
 const { selectedNetwork } = storeToRefs(useNetworkStore());
@@ -98,12 +97,14 @@ const fetchAll = () => {
   }
 };
 const refreshNetwork = () => {
+  refreshSeniority(true);
   earnStore.requestNetworkSummary({ force: true, forceBurnedTotal: true }).catch(() => undefined);
 };
 
 fetchAll();
 const { reset: resetAutoUpdate, stop: stopAutoUpdate } = useInterval(() => {
   if (!isEarnAvailable.value) return;
+  refreshSeniority();
   earnStore.requestNetworkSummary({ force: true }).catch(() => undefined);
   earnStore.requestGasTankStats({ force: true }).catch(() => undefined);
   if (isConnected.value) {

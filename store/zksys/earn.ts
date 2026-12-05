@@ -1,13 +1,4 @@
-import {
-  createPublicClient,
-  decodeEventLog,
-  http,
-  isAddress,
-  isAddressEqual,
-  zeroAddress,
-  type Address,
-  type PublicClient,
-} from "viem";
+import { createPublicClient, decodeEventLog, http, isAddress, isAddressEqual, zeroAddress, type Address } from "viem";
 
 import {
   ZKSYS_GAS_TANK_ABI,
@@ -75,13 +66,8 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
 
   // SYSCOIN: dedicated L2 read client so the dashboard works even while the
   // wallet is connected to L1 (or not connected at all).
-  let publicClient: PublicClient | undefined;
-  const getEarnPublicClient = () => {
-    if (!publicClient) {
-      publicClient = createPublicClient({ transport: http(selectedNetwork.value.rpcUrl) });
-    }
-    return publicClient;
-  };
+  const publicClient = computed(() => createPublicClient({ transport: http(selectedNetwork.value.rpcUrl) }));
+  const getEarnPublicClient = () => publicClient.value;
 
   const requireContracts = () => {
     const contracts = earnContracts.value;
