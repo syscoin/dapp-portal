@@ -27,7 +27,7 @@
         <span>Active weight from Syscoin L1</span>
         <div class="seniority-row">
           <span>Seniority boost</span>
-          <span>{{ seniorityLabel }}</span>
+          <span class="font-medium text-neutral-800 dark:text-neutral-200">{{ seniorityLabel }}</span>
         </div>
       </template>
     </EarnStatCard>
@@ -116,7 +116,7 @@ const sentryNodesDisplay = computed(() => (networkStats.value?.activeSentryNodeC
     }
   }
   .seniority-row {
-    @apply mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-neutral-500 dark:text-neutral-600;
+    @apply mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-neutral-700 dark:text-neutral-400;
   }
 }
 </style>
