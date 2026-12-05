@@ -41,6 +41,18 @@ export default defineNuxtConfig({
           property: "og:image:height",
           content: "630",
         },
+        {
+          name: "twitter:card",
+          content: "summary_large_image",
+        },
+        {
+          name: "twitter:image",
+          content: portalMeta.previewImg.src,
+        },
+        {
+          name: "twitter:image:alt",
+          content: portalMeta.previewImg.alt,
+        },
       ],
       script: [
         {
