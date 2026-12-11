@@ -1,4 +1,4 @@
-export const confirmedSupportedWallets = ["BitKeep", "BlockWallet", "MathWallet", "imToken", "Pali"];
+export const confirmedSupportedWallets = ["BitKeep", "BlockWallet", "MathWallet", "imToken"];
 export const disabledWallets = [];
 
 // Portal-local discoverability. The desktop extension is discovered via EIP-6963;

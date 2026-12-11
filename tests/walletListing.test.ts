@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest";
 import { disabledWallets, isConfirmedWallet, normalizeWalletName, paliMobileWallet } from "../data/wallets";
 
 describe("Pali in the Portal wallet picker", () => {
-  it("recognizes the stable extension name and WalletConnect peer name", () => {
+  it("lists Pali without suppressing the deposit warning before signing is supported", () => {
     expect(normalizeWalletName("Pali Wallet")).toBe("Pali");
-    expect(isConfirmedWallet("Pali")).toBe(true);
-    expect(isConfirmedWallet("Pali Wallet")).toBe(true);
+    expect(isConfirmedWallet("Pali")).toBe(false);
+    expect(isConfirmedWallet("Pali Wallet")).toBe(false);
+    expect(isConfirmedWallet("BitKeep")).toBe(true);
     expect(disabledWallets).not.toContain("Pali");
     expect(isConfirmedWallet("Pali Wallet unavailable")).toBe(false);
     expect(isConfirmedWallet({ name: "Pali Wallet" })).toBe(false);
