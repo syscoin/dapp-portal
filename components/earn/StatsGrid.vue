@@ -94,11 +94,13 @@ const supplyBarWidth = computed(() => {
 });
 
 const totalStakedDisplay = computed(() => zkSysFormatTokenCompact(networkStats.value?.totalStaked ?? 0n));
-const totalWeightDisplay = computed(() => zkSysFormatTokenCompact(networkStats.value?.totalWeight ?? 0n));
+const totalWeightDisplay = computed(() =>
+  zkSysFormatTokenCompact(userPosition.value?.rewardDenominator ?? networkStats.value?.totalWeight ?? 0n)
+);
 const yourShareSub = computed(() => {
   const weight = userPosition.value?.activeWeight ?? 0n;
   if (weight === 0n) return "Stake weight + sentry weight";
-  return `Your share: ${zkSysFormatShare(weight, networkStats.value?.totalWeight ?? 0n)}`;
+  return `Your weight is ${zkSysFormatShare(weight, userPosition.value?.rewardDenominator ?? 0n)} of the total`;
 });
 
 const sentryNodesDisplay = computed(() => (networkStats.value?.activeSentryNodeCount ?? 0n).toString());
