@@ -63,8 +63,8 @@
       <TypographyCategoryLabel>Sentry nodes</TypographyCategoryLabel>
       <CommonContentBlock class="sentry-info">
         <p>
-          Sentry nodes registered on Syscoin L1 receive reward weight here automatically — no staking transaction
-          needed. Weight follows the same warm-up and activation flow as staked {{ stakeSymbol }}.
+          Link a unique NEVM address to your confirmed Sentry node on Syscoin L1. Once the zkSYS registry receives the
+          update, connect that account and select Activate after the warm-up. No extra stake is required.
         </p>
         <p class="mt-2">Longer-held collateral can earn additional reward weight at the network’s seniority rates.</p>
       </CommonContentBlock>

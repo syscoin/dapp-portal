@@ -131,7 +131,7 @@
               </div>
             </template>
             <div v-else class="row-sub">
-              {{ checked ? "No finalized service periods yet" : "For Sentry operators" }}
+              {{ checked ? "No finalized service periods yet" : "Claim with your proving subscription account" }}
             </div>
           </div>
           <div class="row-actions">
@@ -292,7 +292,7 @@ const pendingComponentLine = (label: string, delta: bigint, effectivePeriod: big
     const secondsLeft = Number(readyAt) - Math.floor(now.value / 1000);
     if (secondsLeft > 0) countdown = ` (~${zkSysFormatDuration(secondsLeft)})`;
   }
-  return `${amount} — activates in period ${effectivePeriod}${countdown}`;
+  return `${amount} — ready to activate in period ${effectivePeriod}${countdown}`;
 };
 const pendingComponentLines = computed(() => {
   if (!position.value) return [];
