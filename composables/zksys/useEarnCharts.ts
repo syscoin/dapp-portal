@@ -163,7 +163,11 @@ export default () => {
           const decoded = decodeEventLog({ abi: ZKSYS_ISSUER_ABI, data: log.data, topics: log.topics });
           if (decoded.eventName === "RewardsDistributed") {
             bucket(Number(decoded.args.distributedThroughPeriod)).distributed += toTokens(decoded.args.amount);
-          } else if (decoded.eventName === "RewardsClaimed" && staticConfig && log.timestampMs) {
+          } else if (
+            (decoded.eventName === "RewardsClaimed" || decoded.eventName === "ServiceRewardsClaimed") &&
+            staticConfig &&
+            log.timestampMs
+          ) {
             const period = zkSysPeriodAt(
               BigInt(Math.floor(log.timestampMs / 1000)),
               staticConfig.startTime,
@@ -184,7 +188,7 @@ export default () => {
   );
 
   /**
-   * Total reward weight over time, from registry WeightUpdated events. Walks
+   * Registered weight over time, from registry WeightUpdated events. Walks
    * newest-first from the live totalWeight so a truncated log window still
    * yields exact values for the covered range.
    */
@@ -198,8 +202,12 @@ export default () => {
       const contracts = earnStore.earnContracts;
       const apiUrl = l2BlockscoutApiUrl.value;
       if (!contracts || !apiUrl) return [];
-      await earnStore.requestNetworkStats();
-      const currentTotal = earnStore.networkStats?.totalWeight ?? 0n;
+      // Registry history must use the same basis as its WeightUpdated deltas.
+      const currentTotal = await earnStore.getEarnPublicClient().readContract({
+        address: contracts.rewardWeightRegistry,
+        abi: ZKSYS_REWARD_WEIGHT_REGISTRY_ABI,
+        functionName: "totalWeight",
+      });
 
       const logs = await resolveLogTimestamps(await fetchZkSysContractLogs(apiUrl, contracts.rewardWeightRegistry));
       type WeightEvent = { timestampMs: number; delta: bigint };
