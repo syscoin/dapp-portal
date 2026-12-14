@@ -41,12 +41,12 @@
         <CommonEmptyBlock v-else class="chart-empty">No reward distributions yet</CommonEmptyBlock>
       </CommonContentBlock>
 
-      <!-- Registered weight -->
+      <!-- Total reward weight -->
       <CommonContentBlock class="chart-block">
         <div class="chart-header">
           <div>
-            <div class="chart-title">Registered weight</div>
-            <div class="chart-subtitle">Stake and Sentry weight before service eligibility</div>
+            <div class="chart-title">Total reward weight</div>
+            <div class="chart-subtitle">Stake/sentry weight per period</div>
           </div>
         </div>
         <EarnChart v-if="weightData" type="line" :data="weightData" :options="weightOptions" :height="200" />
@@ -238,14 +238,14 @@ const rewardsData = computed<ChartData<"bar"> | undefined>(() => {
   };
 });
 
-// --- Registered weight ---
+// --- Total reward weight ---
 const weightData = computed<ChartData<"line"> | undefined>(() => {
   const points = weightHistory.value;
   if (!points || points.length < 2) return undefined;
   return {
     datasets: [
       {
-        label: "Registered weight",
+        label: "Total reward weight",
         data: points,
         borderColor: PRIMARY,
         backgroundColor: "rgba(32, 94, 254, 0.12)",

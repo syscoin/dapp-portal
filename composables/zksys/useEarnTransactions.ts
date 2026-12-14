@@ -8,7 +8,6 @@ import {
   ZKSYS_STAKING_VAULT_ABI,
   ZKSYS_TOKEN_ABI,
 } from "@/data/abis/zksysEarnAbi";
-import { serviceClaimRequest, type ServicePage } from "@/utils/serviceRewards";
 import { getSyscoinL2FeeOverrides } from "@/utils/syscoinBridge";
 import { wagmiConfig } from "~/data/wagmi";
 
@@ -19,7 +18,6 @@ export type ZkSysEarnAction =
   | "withdraw"
   | "activate"
   | "claim"
-  | "claimService"
   | "distribute"
   | "approveGasTank"
   | "fundGasTank"
@@ -146,16 +144,11 @@ export default () => {
       status.value = "processing";
 
       const accountAddress = requireAccountAddress();
-      const network = selectedNetwork.value;
-      const client = earnStore.getEarnPublicClient();
       const fee = await estimateFee(request, accountAddress);
-      if (network !== selectedNetwork.value || accountAddress !== requireAccountAddress()) {
-        throw new Error("The account or network changed. Review the transaction again.");
-      }
 
       status.value = "waiting-for-signature";
       const hash = await sendTransaction(wagmiConfig, {
-        chainId: network.id,
+        chainId: selectedNetwork.value.id,
         account: accountAddress,
         to: request.to,
         data: request.data,
@@ -169,6 +162,7 @@ export default () => {
       transactionHash.value = hash;
 
       status.value = "committing";
+      const client = earnStore.getEarnPublicClient();
       const txReceipt = await client.waitForTransactionReceipt({ hash });
       if (txReceipt.status !== "success") {
         throw new Error("Transaction failed on zkSYS. Check the explorer for details.");
@@ -194,13 +188,6 @@ export default () => {
   const commitWithdraw = (amount: bigint) => commitEarnTransaction("withdraw", buildRequest.withdraw(amount));
   const commitActivate = () => commitEarnTransaction("activate", buildRequest.activate());
   const commitClaim = (receiver: Address) => commitEarnTransaction("claim", buildRequest.claim(receiver));
-  const commitServiceClaim = async (page: ServicePage) => {
-    if (status.value !== "not-started" && status.value !== "done") return;
-    return await commitEarnTransaction(
-      "claimService",
-      serviceClaimRequest(page, requireAccountAddress(), requireContracts().issuer)
-    );
-  };
   const commitDistribute = () => commitEarnTransaction("distribute", buildRequest.distribute());
 
   /** Fund the gas tank, sending an exact-amount ERC20 approval first if the current allowance is short. */
@@ -263,7 +250,6 @@ export default () => {
     commitWithdraw,
     commitActivate,
     commitClaim,
-    commitServiceClaim,
     commitDistribute,
     commitFundGasTank,
     commitWithdrawGasTank,

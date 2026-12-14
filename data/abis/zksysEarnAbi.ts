@@ -31,15 +31,6 @@ export const ZKSYS_ISSUER_ABI = parseAbi([
   "function distribute() returns (uint256 amount)",
   "function claim(address receiver) returns (uint256 claimed)",
   "function pendingRewards(address account) view returns (uint256)",
-  "function currentRewardWeight(address account) view returns (uint256)",
-  "function currentRewardDenominator() view returns (uint256)",
-  "function serviceStartPeriodPlusOne() view returns (uint256)",
-  "function nextServicePeriod() view returns (uint256)",
-  "function serviceLaunchAborted() view returns (bool)",
-  "function serviceSource() view returns (address)",
-  "function pendingServiceRewards(address account, uint256 period) view returns (uint256)",
-  "function claimServiceRewards(uint256[] periods, address receiver) returns (uint256 claimed)",
-  "event ServiceRewardsClaimed(address indexed account, address indexed receiver, uint256 indexed period, uint256 amount)",
   "function currentPeriod() view returns (uint256)",
   "function startTime() view returns (uint256)",
   "function periodSeconds() view returns (uint256)",
@@ -51,8 +42,6 @@ export const ZKSYS_ISSUER_ABI = parseAbi([
   "event RewardsDistributed(uint256 amount, uint256 indexed distributedThroughPeriod, uint256 accRewardPerWeight)",
   "event RewardsClaimed(address indexed account, address indexed receiver, uint256 amount)",
 ]);
-
-export const ZKSYS_SERVICE_ABI = parseAbi(["function isRoundFinalized(uint256 period) view returns (bool)"]);
 
 export const ZKSYS_TOKEN_ABI = parseAbi([
   "function totalSupply() view returns (uint256)",
