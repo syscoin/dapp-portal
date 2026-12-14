@@ -42,7 +42,8 @@ function fixture(overrides: Record<string, unknown> = {}) {
       if (period >= 12n) throw new Error("Still in the grace period");
       return Promise.resolve(period === 5n || period === 11n ? 41n : 0n);
     }
-    return Promise.resolve(values[functionName] ?? 0n);
+    const result = values[functionName];
+    return result instanceof Error ? Promise.reject(result) : Promise.resolve(result ?? 0n);
   });
   const client = {
     getBlockNumber: () => Promise.resolve(101n),
@@ -95,19 +96,55 @@ describe("Earn rewards", () => {
     expect(() => serviceClaimRequest({ ...page, periods: [5n, 5n] }, member, issuer)).toThrow();
   });
 
-  it("reads active shares from the issuer without modifying registered weight", async () => {
+  async function positionStore() {
     vi.useFakeTimers();
     vi.stubGlobal("defineStore", (_name: string, setup: () => object) => () => proxyRefs(setup()));
     vi.stubGlobal("useOnboardStore", () => ({ account: ref({ address: member }), subscribeOnAccountChange: vi.fn() }));
     const { useZkSysEarnStore } = await import("../store/zksys/earn");
+    return useZkSysEarnStore();
+  }
+
+  it("keeps stake, balances and base rewards available when service activation is missed", async () => {
+    const missed = new Error("ServiceNotActivated()");
+    fixture({
+      stakeOf: 10n ** 18n,
+      totalStaked: 2n * 10n ** 18n,
+      balanceOf: 55n,
+      pendingRewards: 12n,
+      currentRewardWeight: missed,
+      currentRewardDenominator: missed,
+    });
+    const store = await positionStore();
+    await store.requestUserPosition();
+    await store.requestNetworkStats();
+    expect(store.userPosition).toMatchObject({
+      stake: 10n ** 18n,
+      tokenBalance: 55n,
+      pendingRewards: 12n,
+      activeWeight: undefined,
+      rewardDenominator: undefined,
+    });
+    expect(store.networkStats).toMatchObject({ totalStaked: 2n * 10n ** 18n, totalWeight: undefined });
+    expect(store.userPositionError).toBeUndefined();
+    expect(store.networkStatsError).toBeUndefined();
+  });
+
+  it("still reports a failed stake read", async () => {
+    fixture({ stakeOf: new Error("Stake unavailable") });
+    const store = await positionStore();
+    await expect(store.requestUserPosition()).rejects.toThrow("Stake unavailable");
+    expect(store.userPosition).toBeUndefined();
+  });
+
+  it("reads active shares from the issuer without modifying registered weight", async () => {
     for (const [weight, share] of [
       [100000n, "42.55%"],
       [135000n, "57.45%"],
     ] as const) {
       const client = fixture({ currentRewardWeight: weight });
-      const store = useZkSysEarnStore();
+      const store = await positionStore();
       const position = (await store.requestUserPosition())!;
-      expect(zkSysFormatShare(position.activeWeight, position.rewardDenominator)).toBe(share);
+      expect(zkSysFormatShare(position.activeWeight!, position.rewardDenominator!)).toBe(share);
       expect(position.activeSentryNodeWeight).toBe(135000n);
       const requests = client.readContract.mock.calls.map(([q]) => q);
       expect(requests.every((q) => q.blockNumber === 101n)).toBe(true);

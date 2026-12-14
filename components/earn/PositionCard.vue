@@ -54,9 +54,12 @@
             </div>
             <div class="row-value">
               <CommonContentLoader v-if="loading" :length="12" />
-              <template v-else>{{ zkSysFormatTokenCompact(position?.activeWeight ?? 0n) }}</template>
+              <template v-else-if="position?.activeWeight !== undefined">{{
+                zkSysFormatTokenCompact(position.activeWeight)
+              }}</template>
+              <template v-else>Unavailable</template>
             </div>
-            <div v-if="!loading" class="row-sub">
+            <div v-if="!loading && networkShare !== undefined" class="row-sub">
               {{ networkShare }} of active weight
               <template v-if="(position?.activeSentryNodeWeight ?? 0n) > 0n">
                 · registered stake {{ zkSysFormatTokenCompact(position?.activeStakeWeight ?? 0n) }} and Sentry weight
@@ -262,9 +265,11 @@ const loading = computed(() => userPositionInProgress.value && !position.value);
 const isBusy = computed(() => txStatus.value !== "not-started" && txStatus.value !== "done");
 const isActionBusy = (name: string) => isBusy.value && txAction.value === name;
 
-const networkShare = computed(() =>
-  zkSysFormatShare(position.value?.activeWeight ?? 0n, position.value?.rewardDenominator ?? 0n)
-);
+const networkShare = computed(() => {
+  const { activeWeight, rewardDenominator } = position.value ?? {};
+  if (activeWeight === undefined || rewardDenominator === undefined) return undefined;
+  return zkSysFormatShare(activeWeight, rewardDenominator);
+});
 
 const now = ref(Date.now());
 const { stop: stopClock } = useInterval(() => {

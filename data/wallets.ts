@@ -1,4 +1,5 @@
-export const confirmedSupportedWallets = ["BitKeep", "BlockWallet", "MathWallet", "imToken", "Pali"];
+// Only these wallets skip the deposit network warning. Listing Pali in the picker does not establish signing support.
+export const confirmedSupportedWallets = ["BitKeep", "BlockWallet", "MathWallet", "imToken"];
 export const disabledWallets = [];
 
 // Portal-local discoverability. The desktop extension is discovered via EIP-6963;
@@ -21,6 +22,5 @@ export const normalizeWalletName = (name: unknown): string | undefined =>
 
 export const isConfirmedWallet = (name: unknown): boolean => {
   const normalized = normalizeWalletName(name);
-  // This is a display hint, never a source of account identity or capabilities.
   return normalized !== undefined && confirmedSupportedWallets.includes(normalized);
 };

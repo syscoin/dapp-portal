@@ -6,9 +6,15 @@ import { disabledWallets, isConfirmedWallet, normalizeWalletName, paliMobileWall
 describe("Pali in the Portal wallet picker", () => {
   it("recognizes the stable extension name and WalletConnect peer name", () => {
     expect(normalizeWalletName("Pali Wallet")).toBe("Pali");
-    expect(isConfirmedWallet("Pali")).toBe(true);
-    expect(isConfirmedWallet("Pali Wallet")).toBe(true);
+    expect(normalizeWalletName("Pali")).toBe("Pali");
     expect(disabledWallets).not.toContain("Pali");
+  });
+
+  it("keeps the deposit network warning for Pali while preserving previously confirmed wallets", () => {
+    expect(isConfirmedWallet("Pali")).toBe(false);
+    expect(isConfirmedWallet("Pali Wallet")).toBe(false);
+    expect(isConfirmedWallet(paliMobileWallet.name)).toBe(false);
+    expect(isConfirmedWallet("BitKeep Wallet")).toBe(true);
     expect(isConfirmedWallet("Pali Wallet unavailable")).toBe(false);
     expect(isConfirmedWallet({ name: "Pali Wallet" })).toBe(false);
     expect(isConfirmedWallet("Unknown Wallet")).toBe(false);

@@ -23,7 +23,7 @@ export type ZkSysEarnStaticConfig = {
 
 export type ZkSysEarnNetworkStats = {
   totalStaked: bigint;
-  totalWeight: bigint;
+  totalWeight: bigint | undefined;
   currentPeriod: bigint;
   totalScheduledRewards: bigint;
   scheduledUnclaimedRewards: bigint;
@@ -44,8 +44,8 @@ export type ZkSysGasTankPosition = {
 
 export type ZkSysEarnUserPosition = {
   stake: bigint;
-  activeWeight: bigint;
-  rewardDenominator: bigint;
+  activeWeight: bigint | undefined;
+  rewardDenominator: bigint | undefined;
   activeStakeWeight: bigint;
   activeSentryNodeWeight: bigint;
   pendingStakeWeight: bigint;
@@ -123,11 +123,14 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
           abi: ZKSYS_STAKING_VAULT_ABI,
           functionName: "totalStaked",
         }),
-        client.readContract({
-          address: contracts.issuer,
-          abi: ZKSYS_ISSUER_ABI,
-          functionName: "currentRewardDenominator",
-        }),
+        // A missed service activation makes the issuer's weight views revert until the next checkpoint.
+        client
+          .readContract({
+            address: contracts.issuer,
+            abi: ZKSYS_ISSUER_ABI,
+            functionName: "currentRewardDenominator",
+          })
+          .catch(() => undefined),
         client.readContract({ address: contracts.issuer, abi: ZKSYS_ISSUER_ABI, functionName: "currentPeriod" }),
         client.readContract({
           address: contracts.issuer,
@@ -193,10 +196,11 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
             functionName: "stakeOf",
             args: [address],
           }),
+          // An unavailable share must not hide the principal used by the withdrawal form.
           Promise.all([
             client.readContract({ ...issuer, functionName: "currentRewardWeight", args: [address] }),
             client.readContract({ ...issuer, functionName: "currentRewardDenominator" }),
-          ]),
+          ]).catch(() => undefined),
           client.readContract({
             blockNumber,
             address: contracts.rewardWeightRegistry,
@@ -230,8 +234,8 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
 
       return {
         stake,
-        activeWeight: rewardWeight[0],
-        rewardDenominator: rewardWeight[1],
+        activeWeight: rewardWeight?.[0],
+        rewardDenominator: rewardWeight?.[1],
         activeStakeWeight: weightComponents.stakeWeight,
         activeSentryNodeWeight: weightComponents.sentryNodeWeight,
         pendingStakeWeight: pendingWeight.stakeWeight,

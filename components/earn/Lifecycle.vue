@@ -1,6 +1,9 @@
 <template>
   <CommonContentBlock class="earn-lifecycle">
-    <ol class="lifecycle-steps">
+    <p v-if="userPosition && userPosition.activeWeight === undefined">
+      Reward status is unavailable. You can still manage your stake.
+    </p>
+    <ol v-else class="lifecycle-steps">
       <li v-for="(step, index) in steps" :key="step.key" class="lifecycle-step" :class="`status-${step.status}`">
         <div class="step-indicator">
           <span class="step-circle">
