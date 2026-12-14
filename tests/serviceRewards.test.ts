@@ -163,6 +163,23 @@ describe("Earn rewards", () => {
     expect(client.readContract).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [5757, implementation],
+    [chainId, "0x"],
+    [chainId, "0x01"],
+    [chainId, `0x${"ff".repeat(32)}`],
+  ] as const)("does not use registered weights on RPC chain %i with slot %s", async (rpcChain, slot) => {
+    const client = fixture({ weightOf: 110n, totalWeight: 220n });
+    client.getChainId.mockResolvedValue(rpcChain);
+    client.getStorageAt.mockResolvedValue(slot);
+    const store = await positionStore();
+    expect(await store.requestUserPosition()).toMatchObject({ activeWeight: undefined, serviceAvailable: false });
+    expect((await store.requestNetworkStats())?.totalWeight).toBeUndefined();
+    const reads = client.readContract.mock.calls.map(([q]) => q.functionName);
+    expect(reads).not.toContain("weightOf");
+    expect(reads).not.toContain("totalWeight");
+  });
+
   it("does not substitute registered weight on a transient verification failure", async () => {
     const client = fixture({ stakeOf: 45n, weightOf: 100n });
     client.getStorageAt.mockRejectedValueOnce(new Error("RPC busy"));

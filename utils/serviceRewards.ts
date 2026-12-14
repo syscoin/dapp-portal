@@ -22,7 +22,8 @@ async function verifiedIssuer(client: EarnClient, chainId: number, issuer: Addre
     client.getChainId(),
     client.getStorageAt({ address: issuer, slot: IMPLEMENTATION_SLOT, blockNumber }),
   ]);
-  return rpcChainId === chainId && implementation?.toLowerCase() === padHex(TANENBAUM.implementation);
+  if (rpcChainId !== chainId || !implementation || !/^0x0{24}[0-9a-f]{40}$/i.test(implementation)) return;
+  return implementation.toLowerCase() === padHex(TANENBAUM.implementation);
 }
 
 async function checkpointedService(client: EarnClient, issuer: Address, blockNumber: bigint) {
@@ -47,7 +48,9 @@ export async function rewardWeights(
   height?: bigint
 ) {
   const blockNumber = height ?? (await client.getBlockNumber({ cacheTime: 0 }));
-  if (!(await verifiedIssuer(client, chainId, issuer, blockNumber))) {
+  const verified = await verifiedIssuer(client, chainId, issuer, blockNumber);
+  if (verified === undefined) throw new Error("Cannot verify the reward issuer");
+  if (!verified) {
     const registry = { address: rewardWeightRegistry, abi: ZKSYS_REWARD_WEIGHT_REGISTRY_ABI, blockNumber };
     const [rewardDenominator, activeWeight] = await Promise.all([
       client.readContract({ ...registry, functionName: "totalWeight" }),
