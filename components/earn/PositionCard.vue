@@ -158,7 +158,7 @@
               Awaiting distribution
               <span
                 v-tooltip="
-                  'Rewards for closed periods are only credited once anyone triggers the daily distribution on the issuer contract. Sync runs it for the whole network.'
+                  'Anyone can sync rewards for the whole network. Each sync processes up to 64 service periods and skips periods with no eligible weight.'
                 "
                 class="row-hint"
               >
@@ -166,7 +166,7 @@
               </span>
             </div>
             <div class="row-value">{{ zkSysFormatTokenCompact(undistributedRewards) }} ZKSYS</div>
-            <div class="row-sub">Network-wide rewards not yet credited to claimable balances</div>
+            <div class="row-sub">Scheduled rewards for closed periods across the network</div>
           </div>
           <div class="row-actions">
             <CommonButton size="xs" :disabled="isBusy" @click="distribute()">
@@ -413,7 +413,7 @@ const claimService = () => {
   }, "Proving rewards claimed for the selected periods.");
 };
 const distribute = () =>
-  runAction(() => commitDistribute(), "Distribution synced — claimable balances now include closed periods.");
+  runAction(() => commitDistribute(), "Distribution advanced. Check whether more periods need syncing.");
 </script>
 
 <style lang="scss" scoped>

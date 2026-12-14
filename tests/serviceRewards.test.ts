@@ -96,19 +96,42 @@ describe("Earn rewards", () => {
   ] as const)(
     "offers distribution for a schedule gap with weight %s and %s scheduled",
     async (weight, scheduled, expected) => {
-      fixture({
+      const client = fixture({
         currentPeriod: 1n,
         periodsPerYear: 1n,
         maxSupply: 500n,
         totalScheduledRewards: scheduled,
+        serviceStartPeriodPlusOne: 0n,
         currentRewardDenominator: weight,
       });
       const store = await positionStore();
       expect(store.canDistribute).toBe(false);
       await Promise.all([store.requestStaticConfig(), store.requestNetworkStats()]);
       expect(store.canDistribute).toBe(expected);
+      const queried = client.readContract.mock.calls.some(([q]) => q.functionName === "serviceStartPeriodPlusOne");
+      expect(queried).toBe(weight === 0n);
     }
   );
+
+  it("offers Sync before the first service checkpoint with zero weight and a 65-period backlog", async () => {
+    const client = fixture({
+      currentPeriod: 65n,
+      periodsPerYear: 365n,
+      maxSupply: 210000000n * 10n ** 18n,
+      serviceStartPeriodPlusOne: 1n,
+      nextServicePeriod: 0n,
+      currentRewardDenominator: 0n,
+    });
+    const store = await positionStore();
+    await Promise.all([store.requestStaticConfig(), store.requestNetworkStats()]);
+    expect(store.networkStats?.totalWeight).toBe(0n);
+    expect(store.canDistribute).toBe(true);
+    const queries = client.readContract.mock.calls.map(([q]) => q);
+    expect(queries).toContainEqual(
+      expect.objectContaining({ functionName: "serviceStartPeriodPlusOne", blockNumber: 101n })
+    );
+    expect(queries.some((q) => q.functionName === "nextServicePeriod")).toBe(false);
+  });
 
   it("pages at a single block, omitting unearned and previously collected amounts", async () => {
     const client = fixture();

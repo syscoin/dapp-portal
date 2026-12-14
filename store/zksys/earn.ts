@@ -25,6 +25,7 @@ export type ZkSysEarnStaticConfig = {
 export type ZkSysEarnNetworkStats = {
   totalStaked: bigint;
   totalWeight: bigint | undefined;
+  canCheckpoint: boolean;
   currentPeriod: bigint;
   totalScheduledRewards: bigint;
   scheduledUnclaimedRewards: bigint;
@@ -110,9 +111,21 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
     async () => {
       const contracts = requireContracts();
       const client = getEarnPublicClient();
+      const readWeight = async () => {
+        const id = selectedNetwork.value.id;
+        const height = await client.getBlockNumber({ cacheTime: 0 });
+        const { rewardDenominator: totalWeight } = await rewardWeights(client, id, contracts, undefined, height);
+        // Service accounting can advance closed periods before the first weight activates.
+        if (totalWeight !== 0n) return { totalWeight, canCheckpoint: true };
+        const issuer = { address: contracts.issuer, abi: ZKSYS_ISSUER_ABI, blockNumber: height };
+        const start = await client
+          .readContract({ ...issuer, functionName: "serviceStartPeriodPlusOne" })
+          .catch(() => 0n);
+        return { totalWeight, canCheckpoint: start > 0n };
+      };
       const [
         totalStaked,
-        totalWeight,
+        weight,
         currentPeriod,
         totalScheduledRewards,
         scheduledUnclaimedRewards,
@@ -125,9 +138,7 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
           abi: ZKSYS_STAKING_VAULT_ABI,
           functionName: "totalStaked",
         }),
-        rewardWeights(client, selectedNetwork.value.id, contracts)
-          .then((weights) => weights.rewardDenominator)
-          .catch(() => undefined),
+        readWeight().catch(() => undefined),
         client.readContract({ address: contracts.issuer, abi: ZKSYS_ISSUER_ABI, functionName: "currentPeriod" }),
         client.readContract({
           address: contracts.issuer,
@@ -153,7 +164,8 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
       ]);
       return {
         totalStaked,
-        totalWeight,
+        totalWeight: weight?.totalWeight,
+        canCheckpoint: weight?.canCheckpoint ?? true,
         currentPeriod,
         totalScheduledRewards,
         scheduledUnclaimedRewards,
@@ -421,7 +433,7 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
   });
 
   // A missing active weight must not block distribution of closed periods.
-  const canDistribute = computed(() => undistributedRewards.value > 0n && networkStats.value?.totalWeight !== 0n);
+  const canDistribute = computed(() => undistributedRewards.value > 0n && !!networkStats.value?.canCheckpoint);
 
   /** Unix seconds when the current period closes. */
   const currentPeriodCloseTime = computed(() => {
