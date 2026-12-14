@@ -7,6 +7,7 @@ export const disabledWallets = [];
 export const paliMobileWallet = {
   id: "pali-mobile",
   name: "Pali Mobile",
+  rdns: "com.paliwallet.mobile",
   homepage: "https://www.paliwallet.com/",
   image_url: "/img/pali-wallet.png",
   mobile_link: "pali://",

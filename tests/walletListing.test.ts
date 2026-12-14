@@ -28,6 +28,7 @@ describe("Pali in the Portal wallet picker", () => {
     expect(paliMobileWallet).toMatchObject({
       id: "pali-mobile",
       name: "Pali Mobile",
+      rdns: "com.paliwallet.mobile",
       image_url: "/img/pali-wallet.png",
     });
     expect(link.protocol).toBe("pali:");
