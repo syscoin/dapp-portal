@@ -249,6 +249,23 @@ describe("Earn rewards", () => {
     }
   });
 
+  it("blocks a claim when a rollback removes a reviewed period but leaves older checkpoints", async () => {
+    const quoted = fixture();
+    const page = (await serviceRewards(quoted, chainId, issuer, member))!;
+    expect(page.periods).toEqual([5n, 11n]);
+    const rolledBack = fixture({ nextServicePeriod: 6n, isRoundFinalized: true });
+    vi.stubGlobal("useOnboardStore", () => ({ account: { address: member } }));
+    vi.stubGlobal("useZkSysEarnStore", () => ({
+      earnContracts: { issuer },
+      getEarnPublicClient: () => rolledBack,
+      refresh: async () => {},
+    }));
+    const api = useEarnTransactions();
+    await api.commitServiceClaim(page);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(api.error.value?.message).toContain("Check proving rewards again");
+  });
+
   it("keeps the original claim separate and sends a single service request for the selected account", async () => {
     const client = fixture();
     const page = (await serviceRewards(client, chainId, issuer, member))!;

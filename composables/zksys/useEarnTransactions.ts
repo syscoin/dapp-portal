@@ -8,7 +8,7 @@ import {
   ZKSYS_STAKING_VAULT_ABI,
   ZKSYS_TOKEN_ABI,
 } from "@/data/abis/zksysEarnAbi";
-import { serviceClaimRequest, verifiedService, type ServicePage } from "@/utils/serviceRewards";
+import { serviceClaimRequest, serviceRewards, type ServicePage } from "@/utils/serviceRewards";
 import { getSyscoinL2FeeOverrides } from "@/utils/syscoinBridge";
 import { wagmiConfig } from "~/data/wagmi";
 
@@ -137,7 +137,11 @@ export default () => {
     };
   };
 
-  const commitEarnTransaction = async (earnAction: ZkSysEarnAction, request: EarnTransactionRequest) => {
+  const commitEarnTransaction = async (
+    earnAction: ZkSysEarnAction,
+    request: EarnTransactionRequest,
+    page?: ServicePage
+  ) => {
     try {
       error.value = undefined;
       transactionHash.value = undefined;
@@ -149,9 +153,17 @@ export default () => {
       const network = selectedNetwork.value;
       const client = earnStore.getEarnPublicClient();
       const fee = await estimateFee(request, accountAddress);
-      // A proxy upgrade after quoting must invalidate the proving claim before the wallet opens.
-      if (earnAction === "claimService" && !(await verifiedService(client, network.id, request.to))) {
-        throw new Error("Check proving rewards again for the selected issuer.");
+      // A reorg can roll back the quoted periods even when the issuer still has earlier checkpoints.
+      if (earnAction === "claimService") {
+        const current = page && (await serviceRewards(client, network.id, request.to, accountAddress, page.to));
+        if (
+          !page ||
+          !current ||
+          current.amount !== page.amount ||
+          serviceClaimRequest(current, accountAddress, request.to, network.id).data !== request.data
+        ) {
+          throw new Error("Check proving rewards again for the selected issuer and periods.");
+        }
       }
       if (network !== selectedNetwork.value || accountAddress !== requireAccountAddress()) {
         throw new Error("The account or network changed. Review the transaction again.");
@@ -202,7 +214,8 @@ export default () => {
     if (status.value !== "not-started" && status.value !== "done") return;
     return await commitEarnTransaction(
       "claimService",
-      serviceClaimRequest(page, requireAccountAddress(), requireContracts().issuer, selectedNetwork.value.id)
+      serviceClaimRequest(page, requireAccountAddress(), requireContracts().issuer, selectedNetwork.value.id),
+      page
     );
   };
   const commitDistribute = () => commitEarnTransaction("distribute", buildRequest.distribute());
