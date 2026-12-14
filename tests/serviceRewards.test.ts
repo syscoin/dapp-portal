@@ -88,6 +88,28 @@ describe("Earn rewards", () => {
     expect(client.readContract.mock.calls.some(([q]) => q.functionName === "pendingServiceRewards")).toBe(false);
   });
 
+  it.each([
+    [new Error("weight unavailable"), 0n, true],
+    [0n, 0n, false],
+    [1n, 0n, true],
+    [1n, 100n, false],
+  ] as const)(
+    "offers distribution for a schedule gap with weight %s and %s scheduled",
+    async (weight, scheduled, expected) => {
+      fixture({
+        currentPeriod: 1n,
+        periodsPerYear: 1n,
+        maxSupply: 500n,
+        totalScheduledRewards: scheduled,
+        currentRewardDenominator: weight,
+      });
+      const store = await positionStore();
+      expect(store.canDistribute).toBe(false);
+      await Promise.all([store.requestStaticConfig(), store.requestNetworkStats()]);
+      expect(store.canDistribute).toBe(expected);
+    }
+  );
+
   it("pages at a single block, omitting unearned and previously collected amounts", async () => {
     const client = fixture();
     const page = (await serviceRewards(client, chainId, issuer, member))!;

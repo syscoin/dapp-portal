@@ -420,6 +420,9 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
     });
   });
 
+  // A missing active weight must not block distribution of closed periods.
+  const canDistribute = computed(() => undistributedRewards.value > 0n && networkStats.value?.totalWeight !== 0n);
+
   /** Unix seconds when the current period closes. */
   const currentPeriodCloseTime = computed(() => {
     if (!networkStats.value || !staticConfig.value) return undefined;
@@ -495,6 +498,7 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
     pendingSentryWeightDelta,
     pendingWeightDelta,
     undistributedRewards,
+    canDistribute,
     currentPeriodCloseTime,
     actionableCount,
   };

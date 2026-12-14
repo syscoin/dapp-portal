@@ -152,7 +152,7 @@
         </div>
 
         <!-- Awaiting distribution -->
-        <div v-if="showDistributeRow" class="position-row">
+        <div v-if="canDistribute" class="position-row">
           <div class="row-info">
             <div class="row-label">
               Awaiting distribution
@@ -235,7 +235,7 @@ const {
   userPosition: position,
   userPositionInProgress,
   userPositionError,
-  networkStats,
+  canDistribute,
   staticConfig,
   hasPendingWeight,
   hasPendingStakeWeight,
@@ -318,10 +318,6 @@ const pendingComponentLines = computed(() => {
     );
   }
   return lines;
-});
-
-const showDistributeRow = computed(() => {
-  return undistributedRewards.value > 0n && (networkStats.value?.totalWeight ?? 0n) > 0n;
 });
 
 const successMessage = ref("");
