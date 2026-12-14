@@ -165,7 +165,7 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
       return {
         totalStaked,
         totalWeight: weight?.totalWeight,
-        canCheckpoint: weight?.canCheckpoint ?? true,
+        canCheckpoint: !!weight?.canCheckpoint,
         currentPeriod,
         totalScheduledRewards,
         scheduledUnclaimedRewards,
@@ -432,8 +432,13 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
     });
   });
 
-  // A missing active weight must not block distribution of closed periods.
-  const canDistribute = computed(() => undistributedRewards.value > 0n && !!networkStats.value?.canCheckpoint);
+  const canDistribute = computed(
+    () =>
+      !staticConfigError.value &&
+      !networkStatsError.value &&
+      undistributedRewards.value > 0n &&
+      !!networkStats.value?.canCheckpoint
+  );
 
   /** Unix seconds when the current period closes. */
   const currentPeriodCloseTime = computed(() => {

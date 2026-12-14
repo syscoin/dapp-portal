@@ -153,6 +153,12 @@ export default () => {
       const network = selectedNetwork.value;
       const client = earnStore.getEarnPublicClient();
       const fee = await estimateFee(request, accountAddress);
+      if (earnAction === "distribute") {
+        const stats = await earnStore.requestNetworkStats({ force: true });
+        if (!stats?.canCheckpoint || !earnStore.canDistribute || request.to !== requireContracts().issuer) {
+          throw new Error("Check the reward issuer and outstanding periods before syncing.");
+        }
+      }
       // A reorg can roll back the quoted periods even when the issuer still has earlier checkpoints.
       if (earnAction === "claimService") {
         const current = page && (await serviceRewards(client, network.id, request.to, accountAddress, page.to));

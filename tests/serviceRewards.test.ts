@@ -89,7 +89,7 @@ describe("Earn rewards", () => {
   });
 
   it.each([
-    [new Error("weight unavailable"), 0n, true],
+    [new Error("weight unavailable"), 0n, false],
     [0n, 0n, false],
     [1n, 0n, true],
     [1n, 100n, false],
@@ -112,6 +112,30 @@ describe("Earn rewards", () => {
       expect(queried).toBe(weight === 0n);
     }
   );
+
+  it("withdraws a paid Sync offer when the issuer changes before signing", async () => {
+    const client = fixture({ currentPeriod: 1n, periodsPerYear: 1n, maxSupply: 500n });
+    const store = await positionStore();
+    await Promise.all([store.requestStaticConfig(), store.requestNetworkStats()]);
+    expect(store.canDistribute).toBe(true);
+
+    vi.stubGlobal("useOnboardStore", () => ({ account: { address: member } }));
+    vi.stubGlobal("useZkSysEarnStore", () => store);
+    const api = useEarnTransactions();
+    client.getStorageAt.mockResolvedValue(padHex(source));
+    await api.commitDistribute();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(store.canDistribute).toBe(false);
+    expect(store.networkStats?.currentPeriod).toBe(1n);
+
+    client.getStorageAt.mockResolvedValue(implementation);
+    await store.requestNetworkStats({ force: true });
+    expect(store.canDistribute).toBe(true);
+    mocks.send.mockResolvedValue("0x" + "f".repeat(64));
+    await api.commitDistribute();
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[0][1].to).toBe(issuer);
+  });
 
   it("offers Sync before the first service checkpoint with zero weight and a 65-period backlog", async () => {
     const client = fixture({
@@ -216,7 +240,7 @@ describe("Earn rewards", () => {
       pendingRewards: 17n,
       serviceAvailable: false,
     });
-    expect((await store.requestNetworkStats())?.totalWeight).toBeUndefined();
+    expect(await store.requestNetworkStats()).toMatchObject({ totalWeight: undefined, canCheckpoint: false });
     await expect(serviceRewards(client, chainId, issuer, member)).rejects.toThrow("Cannot verify the reward issuer");
     const reads = client.readContract.mock.calls.map(([q]) => q.functionName);
     expect(reads).not.toContain("currentRewardWeight");
