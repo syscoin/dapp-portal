@@ -21,7 +21,12 @@
       :value="`${totalStakedDisplay} ${stakeSymbol}`"
       sub="Native SYS in the staking vault"
     />
-    <EarnStatCard label="Total reward weight" :loading="loading" :value="totalWeightDisplay" :sub="yourShareSub" />
+    <EarnStatCard
+      label="Total reward weight"
+      :loading="loading"
+      :value="totalWeightDisplay"
+      sub="Active stake and eligible Sentry weight"
+    />
     <EarnStatCard label="Sentry nodes" :loading="loading" :value="sentryNodesDisplay">
       <template #sub>
         <span>Active weight from Syscoin L1</span>
@@ -41,7 +46,7 @@ defineProps<{ seniorityLabel: string }>();
 
 const earnStore = useZkSysEarnStore();
 const { selectedNetwork } = storeToRefs(useNetworkStore());
-const { networkStats, staticConfig, networkStatsInProgress, userPosition, currentPeriodCloseTime, burnedTotal } =
+const { networkStats, staticConfig, networkStatsInProgress, currentPeriodCloseTime, burnedTotal } =
   storeToRefs(earnStore);
 
 const loading = computed(() => (!networkStats.value || !staticConfig.value) && networkStatsInProgress.value);
@@ -95,14 +100,8 @@ const supplyBarWidth = computed(() => {
 
 const totalStakedDisplay = computed(() => zkSysFormatTokenCompact(networkStats.value?.totalStaked ?? 0n));
 const totalWeightDisplay = computed(() => {
-  const total = userPosition.value?.rewardDenominator ?? networkStats.value?.totalWeight;
+  const total = networkStats.value?.totalWeight;
   return total === undefined ? "Unavailable" : zkSysFormatTokenCompact(total);
-});
-const yourShareSub = computed(() => {
-  const { activeWeight, rewardDenominator } = userPosition.value ?? {};
-  if (activeWeight === undefined || rewardDenominator === undefined || activeWeight === 0n)
-    return "Stake weight + sentry weight";
-  return `Your weight is ${zkSysFormatShare(activeWeight, rewardDenominator)} of the total`;
 });
 
 const sentryNodesDisplay = computed(() => (networkStats.value?.activeSentryNodeCount ?? 0n).toString());

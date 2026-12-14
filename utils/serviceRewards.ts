@@ -1,6 +1,6 @@
 import { encodeFunctionData, padHex, zeroAddress, type Address, type PublicClient } from "viem";
 
-import { ZKSYS_ISSUER_ABI, ZKSYS_REWARD_WEIGHT_REGISTRY_ABI, ZKSYS_SERVICE_ABI } from "@/data/abis/zksysEarnAbi";
+import { ZKSYS_ISSUER_ABI, ZKSYS_SERVICE_ABI } from "@/data/abis/zksysEarnAbi";
 
 import type { ZkSysEarnContracts } from "@/data/zksys";
 
@@ -11,7 +11,7 @@ const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a92
 const TANENBAUM = {
   chainId: 57057,
   issuer: "0xe9b333f491325bc388e049e199d4b2e325893c36",
-  implementation: "0x2051af67217ec221c46dab28143b10b47c2e94c5",
+  implementation: padHex("0x2051af67217ec221c46dab28143b10b47c2e94c5"),
 } as const;
 
 type EarnClient = Pick<PublicClient, "getBlockNumber" | "getChainId" | "getStorageAt" | "readContract">;
@@ -22,8 +22,11 @@ async function verifiedIssuer(client: EarnClient, chainId: number, issuer: Addre
     client.getChainId(),
     client.getStorageAt({ address: issuer, slot: IMPLEMENTATION_SLOT, blockNumber }),
   ]);
-  if (rpcChainId !== chainId || !implementation || !/^0x0{24}[0-9a-f]{40}$/i.test(implementation)) return;
-  return implementation.toLowerCase() === padHex(TANENBAUM.implementation);
+  // An unknown upgrade may exclude registered weight from the active period.
+  if (rpcChainId !== chainId || implementation?.toLowerCase() !== TANENBAUM.implementation) {
+    throw new Error("Cannot verify the reward issuer");
+  }
+  return true;
 }
 
 async function checkpointedService(client: EarnClient, issuer: Address, blockNumber: bigint) {
@@ -43,21 +46,12 @@ async function checkpointedService(client: EarnClient, issuer: Address, blockNum
 export async function rewardWeights(
   client: EarnClient,
   chainId: number,
-  { issuer, rewardWeightRegistry }: ZkSysEarnContracts,
+  { issuer }: ZkSysEarnContracts,
   account?: Address,
   height?: bigint
 ) {
   const blockNumber = height ?? (await client.getBlockNumber({ cacheTime: 0 }));
-  const verified = await verifiedIssuer(client, chainId, issuer, blockNumber);
-  if (verified === undefined) throw new Error("Cannot verify the reward issuer");
-  if (!verified) {
-    const registry = { address: rewardWeightRegistry, abi: ZKSYS_REWARD_WEIGHT_REGISTRY_ABI, blockNumber };
-    const [rewardDenominator, activeWeight] = await Promise.all([
-      client.readContract({ ...registry, functionName: "totalWeight" }),
-      account && client.readContract({ ...registry, functionName: "weightOf", args: [account] }),
-    ]);
-    return { activeWeight, rewardDenominator, serviceAvailable: false };
-  }
+  if (!(await verifiedIssuer(client, chainId, issuer, blockNumber))) throw new Error("Unsupported reward issuer");
 
   // Once verified, a failed issuer view cannot safely be replaced by registered weight.
   const contract = { address: issuer, abi: ZKSYS_ISSUER_ABI, blockNumber };

@@ -5,7 +5,7 @@ import { computed, proxyRefs, ref } from "vue";
 import usePromise from "../composables/usePromise";
 import useEarnTransactions from "../composables/zksys/useEarnTransactions";
 import { ZKSYS_ISSUER_ABI } from "../data/abis/zksysEarnAbi";
-import { serviceClaimRequest, serviceRewards } from "../utils/serviceRewards";
+import { rewardWeights, serviceClaimRequest, serviceRewards } from "../utils/serviceRewards";
 import { zkSysFormatShare } from "../utils/zksysEarn";
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), client: vi.fn() }));
@@ -110,36 +110,22 @@ describe("Earn rewards", () => {
     return useZkSysEarnStore();
   }
 
-  it("uses the registry for a legacy issuer without service methods and keeps base rewards available", async () => {
-    const missing = new Error("Unknown selector");
-    const client = fixture({
-      weightOf: 110n,
-      totalWeight: 220n,
-      pendingRewards: 17n,
-      currentRewardWeight: missing,
-      currentRewardDenominator: missing,
-      serviceStartPeriodPlusOne: missing,
-    });
-    client.getStorageAt.mockResolvedValue(padHex(zeroAddress));
+  it("clears a verified share after an issuer change without hiding stake or base rewards", async () => {
+    const client = fixture({ stakeOf: 45n, pendingRewards: 17n, weightOf: 110n, totalWeight: 220n });
     const store = await positionStore();
-    const position = await store.requestUserPosition();
-    expect(position).toMatchObject({
-      activeWeight: 110n,
-      rewardDenominator: 220n,
+    expect(await store.requestUserPosition()).toMatchObject({ activeWeight: 100000n, serviceAvailable: true });
+    expect((await store.requestNetworkStats())?.totalWeight).toBe(235000n);
+    client.getStorageAt.mockResolvedValue(padHex(source));
+    await store.requestUserPosition({ force: true });
+    await store.requestNetworkStats({ force: true });
+    expect(store.userPosition).toMatchObject({
+      activeWeight: undefined,
+      rewardDenominator: undefined,
+      stake: 45n,
       pendingRewards: 17n,
       serviceAvailable: false,
     });
-    expect((await store.requestNetworkStats())?.totalWeight).toBe(220n);
-    expect(await serviceRewards(client, chainId, issuer, member)).toBeUndefined();
-    const reads = client.readContract.mock.calls.map(([q]) => q);
-    expect(reads.some((q) => q.functionName.startsWith("currentReward") || q.functionName.startsWith("service"))).toBe(
-      false
-    );
-    const legacy = reads.filter((q) => ["weightOf", "totalWeight"].includes(q.functionName));
-    expect(legacy).toHaveLength(3);
-    expect(legacy.every((q) => q.address === store.earnContracts!.rewardWeightRegistry && q.blockNumber === 101n)).toBe(
-      true
-    );
+    expect(store.networkStats?.totalWeight).toBeUndefined();
   });
 
   it("keeps proving hidden on the verified Tanenbaum issuer until service is configured", async () => {
@@ -154,12 +140,16 @@ describe("Earn rewards", () => {
     expect(client.readContract.mock.calls.some(([q]) => q.functionName === "serviceSource")).toBe(false);
   });
 
-  it("rejects a different configured chain, RPC chain or issuer before reading service data", async () => {
+  it("skips unsupported chains and issuers before reading service data", async () => {
     const client = fixture();
+    const contracts = (await positionStore()).earnContracts!;
     expect(await serviceRewards(client, 5757, issuer, member)).toBeUndefined();
     expect(await serviceRewards(client, chainId, source, member)).toBeUndefined();
-    client.getChainId.mockResolvedValue(5757);
-    expect(await serviceRewards(client, chainId, issuer, member)).toBeUndefined();
+    await expect(rewardWeights(client, 5757, contracts, member)).rejects.toThrow("Unsupported reward issuer");
+    await expect(rewardWeights(client, chainId, { ...contracts, issuer: source }, member)).rejects.toThrow(
+      "Unsupported reward issuer"
+    );
+    expect(client.getStorageAt).not.toHaveBeenCalled();
     expect(client.readContract).not.toHaveBeenCalled();
   });
 
@@ -167,15 +157,26 @@ describe("Earn rewards", () => {
     [5757, implementation],
     [chainId, "0x"],
     [chainId, "0x01"],
+    [chainId, padHex(zeroAddress)],
+    [chainId, padHex(source)],
     [chainId, `0x${"ff".repeat(32)}`],
   ] as const)("does not use registered weights on RPC chain %i with slot %s", async (rpcChain, slot) => {
-    const client = fixture({ weightOf: 110n, totalWeight: 220n });
+    const client = fixture({ weightOf: 110n, totalWeight: 220n, pendingRewards: 17n });
     client.getChainId.mockResolvedValue(rpcChain);
     client.getStorageAt.mockResolvedValue(slot);
     const store = await positionStore();
-    expect(await store.requestUserPosition()).toMatchObject({ activeWeight: undefined, serviceAvailable: false });
+    expect(await store.requestUserPosition()).toMatchObject({
+      activeWeight: undefined,
+      rewardDenominator: undefined,
+      pendingRewards: 17n,
+      serviceAvailable: false,
+    });
     expect((await store.requestNetworkStats())?.totalWeight).toBeUndefined();
+    await expect(serviceRewards(client, chainId, issuer, member)).rejects.toThrow("Cannot verify the reward issuer");
     const reads = client.readContract.mock.calls.map(([q]) => q.functionName);
+    expect(reads).not.toContain("currentRewardWeight");
+    expect(reads).not.toContain("currentRewardDenominator");
+    expect(reads).not.toContain("serviceStartPeriodPlusOne");
     expect(reads).not.toContain("weightOf");
     expect(reads).not.toContain("totalWeight");
   });
@@ -293,6 +294,10 @@ describe("Earn rewards", () => {
     ).toBe(true);
     client.getStorageAt.mockResolvedValueOnce(padHex(zeroAddress));
     await api.commitServiceClaim(page);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    client.getStorageAt.mockResolvedValueOnce(padHex(source));
+    await api.commitServiceClaim(page);
+    expect(api.error.value?.message).toContain("Cannot verify the reward issuer");
     expect(mocks.send).toHaveBeenCalledTimes(2);
     const changed = api.commitServiceClaim(page);
     account.address = source;
