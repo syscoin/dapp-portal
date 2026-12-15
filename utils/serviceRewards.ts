@@ -16,7 +16,7 @@ const TANENBAUM = {
 
 type EarnClient = Pick<PublicClient, "getBlockNumber" | "getChainId" | "getStorageAt" | "readContract">;
 
-async function verifiedIssuer(client: EarnClient, chainId: number, issuer: Address, blockNumber: bigint) {
+export async function verifiedIssuer(client: EarnClient, chainId: number, issuer: Address, blockNumber: bigint) {
   if (chainId !== TANENBAUM.chainId || issuer.toLowerCase() !== TANENBAUM.issuer) return false;
   const [rpcChainId, implementation] = await Promise.all([
     client.getChainId(),

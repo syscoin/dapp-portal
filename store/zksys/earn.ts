@@ -9,7 +9,7 @@ import {
   ZKSYS_TOKEN_ABI,
 } from "@/data/abis/zksysEarnAbi";
 import { getZkSysEarnContracts } from "@/data/zksys";
-import { rewardWeights } from "@/utils/serviceRewards";
+import { rewardWeights, verifiedIssuer } from "@/utils/serviceRewards";
 import { fetchZkSysContractLogs } from "@/utils/zksysBlockscout";
 import { zkSysPeriodCloseTime, zkSysUndistributedRewards } from "@/utils/zksysEarn";
 
@@ -26,6 +26,7 @@ export type ZkSysEarnNetworkStats = {
   totalStaked: bigint;
   totalWeight: bigint | undefined;
   canCheckpoint: boolean;
+  simulatedFor?: Address;
   currentPeriod: bigint;
   totalScheduledRewards: bigint;
   scheduledUnclaimedRewards: bigint;
@@ -111,13 +112,18 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
     async () => {
       const contracts = requireContracts();
       const client = getEarnPublicClient();
+      const sender = account.value.address;
       const readWeight = async () => {
         const id = selectedNetwork.value.id;
         const height = await client.getBlockNumber({ cacheTime: 0 });
-        const { rewardDenominator: totalWeight } = await rewardWeights(client, id, contracts, undefined, height);
+        if (!(await verifiedIssuer(client, id, contracts.issuer, height))) return;
+        const issuer = { address: contracts.issuer, abi: ZKSYS_ISSUER_ABI, blockNumber: height };
+        const totalWeight = await client
+          .readContract({ ...issuer, functionName: "currentRewardDenominator" })
+          .catch(() => undefined);
+        if (totalWeight === undefined) return { totalWeight, simulateAt: height };
         // Service accounting can advance closed periods before the first weight activates.
         if (totalWeight !== 0n) return { totalWeight, canCheckpoint: true };
-        const issuer = { address: contracts.issuer, abi: ZKSYS_ISSUER_ABI, blockNumber: height };
         const start = await client
           .readContract({ ...issuer, functionName: "serviceStartPeriodPlusOne" })
           .catch(() => 0n);
@@ -162,10 +168,27 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
           functionName: "activeSentryNodeCount",
         }),
       ]);
+      let canCheckpoint = !!weight?.canCheckpoint;
+      let simulatedFor: Address | undefined;
+      // A missed service start can disable the current weight view while distribute() still advances closed periods.
+      if (weight?.simulateAt !== undefined && currentPeriod > lastDistributedPeriod && sender && isAddress(sender)) {
+        simulatedFor = sender;
+        canCheckpoint = await client
+          .simulateContract({
+            address: contracts.issuer,
+            abi: ZKSYS_ISSUER_ABI,
+            functionName: "distribute",
+            account: sender,
+            blockNumber: weight.simulateAt,
+          })
+          .then(({ result }) => result > 0n)
+          .catch(() => false);
+      }
       return {
         totalStaked,
         totalWeight: weight?.totalWeight,
-        canCheckpoint: !!weight?.canCheckpoint,
+        canCheckpoint,
+        simulatedFor,
         currentPeriod,
         totalScheduledRewards,
         scheduledUnclaimedRewards,
@@ -437,7 +460,8 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
       !staticConfigError.value &&
       !networkStatsError.value &&
       undistributedRewards.value > 0n &&
-      !!networkStats.value?.canCheckpoint
+      !!networkStats.value?.canCheckpoint &&
+      (!networkStats.value.simulatedFor || networkStats.value.simulatedFor === account.value.address)
   );
 
   /** Unix seconds when the current period closes. */

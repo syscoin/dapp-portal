@@ -52,6 +52,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
     getChainId: vi.fn(() => Promise.resolve<number>(chainId)),
     getStorageAt: vi.fn(() => Promise.resolve(implementation)),
     readContract,
+    simulateContract: vi.fn(() => Promise.resolve({ result: 0n })),
     estimateGas: () => Promise.resolve(82000n),
     getGasPrice: () => Promise.resolve(101n),
     getBlock: () => Promise.resolve({ baseFeePerGas: 100n }),
@@ -110,8 +111,93 @@ describe("Earn rewards", () => {
       expect(store.canDistribute).toBe(expected);
       const queried = client.readContract.mock.calls.some(([q]) => q.functionName === "serviceStartPeriodPlusOne");
       expect(queried).toBe(weight === 0n);
+      expect(client.simulateContract).toHaveBeenCalledTimes(weight instanceof Error ? 1 : 0);
     }
   );
+
+  it("simulates closed periods for the connected account when only the denominator fails", async () => {
+    const client = fixture({
+      currentPeriod: 1n,
+      periodsPerYear: 1n,
+      maxSupply: 500n,
+      currentRewardDenominator: new Error("ServiceNotActivated()"),
+      pendingRewards: 17n,
+    });
+    client.simulateContract.mockResolvedValue({ result: 100n });
+    const account = ref<{ address?: Address }>({ address: member });
+    const store = await positionStore(account);
+    await Promise.all([store.requestStaticConfig(), store.requestNetworkStats(), store.requestUserPosition()]);
+    expect(store.undistributedRewards).toBe(100n);
+    expect(store.networkStats?.totalWeight).toBeUndefined();
+    expect(store.userPosition).toMatchObject({ pendingRewards: 17n, activeWeight: undefined, serviceAvailable: false });
+    expect(store.canDistribute).toBe(true);
+    const request = { functionName: "distribute", address: issuer, account: member, blockNumber: 101n };
+    expect(client.simulateContract).toHaveBeenCalledWith(expect.objectContaining(request));
+    account.value.address = source;
+    expect(store.canDistribute).toBe(false);
+    account.value.address = member;
+
+    vi.stubGlobal("useOnboardStore", () => ({ account: account.value }));
+    vi.stubGlobal("useZkSysEarnStore", () => store);
+    const api = useEarnTransactions();
+    client.simulateContract.mockResolvedValueOnce({ result: 0n });
+    await api.commitDistribute();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(store.canDistribute).toBe(false);
+
+    await store.requestNetworkStats({ force: true });
+    client.simulateContract.mockClear();
+    client.getStorageAt.mockResolvedValueOnce(padHex(source));
+    await api.commitDistribute();
+    expect(client.simulateContract).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    await store.requestNetworkStats({ force: true });
+    client.simulateContract.mockClear();
+    mocks.send.mockResolvedValue("0x" + "f".repeat(64));
+    await api.commitDistribute();
+    expect(client.simulateContract).toHaveBeenCalledWith(expect.objectContaining(request));
+    expect(client.simulateContract.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    const [, tx] = mocks.send.mock.calls[0];
+    expect(tx).toMatchObject({ account: member, chainId, to: issuer, value: 0n });
+    expect(decodeFunctionData({ abi: ZKSYS_ISSUER_ABI, data: tx.data }).functionName).toBe("distribute");
+  });
+
+  it("skips simulation without a connected account or closed periods, and rejects a failed simulation", async () => {
+    const client = fixture({
+      currentPeriod: 1n,
+      periodsPerYear: 1n,
+      maxSupply: 500n,
+      currentRewardDenominator: new Error("weight unavailable"),
+    });
+    const account = ref<{ address?: Address }>({});
+    const store = await positionStore(account);
+    await Promise.all([store.requestStaticConfig(), store.requestNetworkStats()]);
+    expect(store.canDistribute).toBe(false);
+    expect(client.simulateContract).not.toHaveBeenCalled();
+
+    account.value.address = member;
+    client.simulateContract.mockRejectedValueOnce(new Error("NoWeight()"));
+    await store.requestNetworkStats({ force: true });
+    expect(client.simulateContract).toHaveBeenCalledTimes(1);
+    expect(store.canDistribute).toBe(false);
+    expect(store.networkStats?.currentPeriod).toBe(1n);
+    expect(store.networkStatsError).toBeUndefined();
+
+    const current = fixture({
+      currentPeriod: 1n,
+      lastDistributedPeriod: 1n,
+      totalScheduledRewards: 100n,
+      periodsPerYear: 1n,
+      maxSupply: 500n,
+      currentRewardDenominator: new Error("weight unavailable"),
+    });
+    const upToDate = await positionStore();
+    await Promise.all([upToDate.requestStaticConfig(), upToDate.requestNetworkStats()]);
+    expect(upToDate.canDistribute).toBe(false);
+    expect(current.simulateContract).not.toHaveBeenCalled();
+  });
 
   it("withdraws a paid Sync offer when the issuer changes before signing", async () => {
     const client = fixture({ currentPeriod: 1n, periodsPerYear: 1n, maxSupply: 500n });
@@ -171,10 +257,10 @@ describe("Earn rewards", () => {
     expect(() => serviceClaimRequest({ ...page, periods: [5n, 5n] }, member, issuer, chainId)).toThrow();
   });
 
-  async function positionStore() {
+  async function positionStore(account = ref<{ address?: Address }>({ address: member })) {
     vi.useFakeTimers();
     vi.stubGlobal("defineStore", (_name: string, setup: () => object) => () => proxyRefs(setup()));
-    vi.stubGlobal("useOnboardStore", () => ({ account: ref({ address: member }), subscribeOnAccountChange: vi.fn() }));
+    vi.stubGlobal("useOnboardStore", () => ({ account, subscribeOnAccountChange: vi.fn() }));
     const { useZkSysEarnStore } = await import("../store/zksys/earn");
     return useZkSysEarnStore();
   }
