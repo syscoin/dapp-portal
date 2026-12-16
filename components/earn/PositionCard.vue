@@ -228,8 +228,6 @@ import type { Address } from "viem";
 
 const earnStore = useZkSysEarnStore();
 const onboardStore = useOnboardStore();
-const eraWalletStore = useZkSyncWalletStore();
-const { isCorrectNetworkSet } = storeToRefs(eraWalletStore);
 const { selectedNetwork } = storeToRefs(useNetworkStore());
 const {
   userPosition: position,
@@ -250,10 +248,12 @@ const {
 } = storeToRefs(earnStore);
 
 const {
-  status: txStatus,
-  action: txAction,
-  error: actionError,
-  transactionHash,
+  error: displayedError,
+  isBusy,
+  isActionBusy,
+  successMessage,
+  lastTransactionUrl,
+  runDashboardAction: runAction,
   commitActivate,
   commitClaim,
   commitServiceClaim,
@@ -262,9 +262,6 @@ const {
 
 const stakeSymbol = computed(() => selectedNetwork.value.nativeCurrency?.symbol ?? "SYS");
 const loading = computed(() => userPositionInProgress.value && !position.value);
-const isBusy = computed(() => txStatus.value !== "not-started" && txStatus.value !== "done");
-const isActionBusy = (name: string) => isBusy.value && txAction.value === name;
-
 const networkShare = computed(() => {
   const { activeWeight, rewardDenominator } = position.value ?? {};
   if (activeWeight === undefined || rewardDenominator === undefined) return undefined;
@@ -320,7 +317,6 @@ const pendingComponentLines = computed(() => {
   return lines;
 });
 
-const successMessage = ref("");
 const cursor = ref<bigint>();
 const checked = ref(false);
 const {
@@ -363,35 +359,6 @@ watch(
   { flush: "sync" }
 );
 onScopeDispose(resetService);
-
-const networkSwitchError = ref<Error | undefined>();
-const displayedError = computed(() => actionError.value ?? networkSwitchError.value);
-const lastTransactionUrl = computed(() => {
-  if (!transactionHash.value || !selectedNetwork.value.blockExplorerUrl) return undefined;
-  return `${selectedNetwork.value.blockExplorerUrl}/tx/${transactionHash.value}`;
-});
-
-const runAction = async (fn: () => Promise<unknown>, message: string) => {
-  successMessage.value = "";
-  // SYSCOIN: dashboard actions send L2 transactions directly, so mirror the
-  // TransactionFooter network guard and switch the wallet to the zkSYS L2
-  // before signing (stake/withdraw flows get this from TransactionFooter).
-  if (!isCorrectNetworkSet.value) {
-    await eraWalletStore.setCorrectNetwork();
-    if (!isCorrectNetworkSet.value) {
-      networkSwitchError.value = new Error(
-        `Switch your wallet to ${selectedNetwork.value.name} to continue. ` +
-          "If your wallet does not support automatic switching, change the network manually and try again."
-      );
-      return;
-    }
-  }
-  networkSwitchError.value = undefined;
-  const receipt = await fn();
-  if (receipt) {
-    successMessage.value = message;
-  }
-};
 
 const activate = () => runAction(() => commitActivate(), "Pending weight activated — it now earns every period.");
 const claim = () =>

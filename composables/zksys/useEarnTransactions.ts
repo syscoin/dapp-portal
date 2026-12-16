@@ -51,6 +51,7 @@ export default () => {
 
   const earnStore = useZkSysEarnStore();
   const onboardStore = useOnboardStore();
+  const wallet = useZkSyncWalletStore();
   const { selectedNetwork } = storeToRefs(useNetworkStore());
   const { captureException } = useSentryLogger();
 
@@ -63,6 +64,11 @@ export default () => {
     const accountAddress = onboardStore.account.address;
     if (!accountAddress) throw new Error("Wallet account is not available");
     return accountAddress as Address;
+  };
+  const checkSender = (owner: Address, network: typeof selectedNetwork.value) => {
+    if (network !== selectedNetwork.value || owner !== onboardStore.account.address) {
+      throw new Error("The account or network changed. Review the transaction again.");
+    }
   };
   const requireGasTank = () => {
     const gasTank = requireContracts().gasTank;
@@ -171,9 +177,7 @@ export default () => {
           throw new Error("Check proving rewards again for the selected issuer and periods.");
         }
       }
-      if (network !== selectedNetwork.value || accountAddress !== requireAccountAddress()) {
-        throw new Error("The account or network changed. Review the transaction again.");
-      }
+      checkSender(accountAddress, network);
 
       status.value = "waiting-for-signature";
       const hash = await sendTransaction(wagmiConfig, {
@@ -212,12 +216,54 @@ export default () => {
     }
   };
 
+  const switching = ref(false);
+  const isBusy = computed(() => switching.value || (status.value !== "not-started" && status.value !== "done"));
+  const isActionBusy = (name: ZkSysEarnAction) => isBusy.value && action.value === name;
+  const successMessage = ref("");
+  const lastTransactionUrl = computed(() => {
+    if (!transactionHash.value || !selectedNetwork.value.blockExplorerUrl) return undefined;
+    return `${selectedNetwork.value.blockExplorerUrl}/tx/${transactionHash.value}`;
+  });
+
+  // Unlike the stake and withdraw forms, the dashboard cards switch the wallet before collecting a signature.
+  const runDashboardAction = async (fn: () => Promise<unknown> | undefined, message: string) => {
+    if (isBusy.value) return;
+    successMessage.value = "";
+    error.value = undefined;
+    action.value = undefined;
+    const network = selectedNetwork.value;
+    let owner: Address;
+    try {
+      owner = requireAccountAddress();
+      if (!wallet.isCorrectNetworkSet) {
+        switching.value = true;
+        await wallet.setCorrectNetwork();
+        checkSender(owner, network);
+        if (!wallet.isCorrectNetworkSet) {
+          throw new Error(
+            `Switch your wallet to ${network.name} to continue. If necessary, change the network manually and try again.`
+          );
+        }
+      }
+    } catch (err) {
+      error.value = formatError(err as Error);
+      return;
+    } finally {
+      switching.value = false;
+    }
+    const result = await fn();
+    if (result && owner === onboardStore.account.address && network === selectedNetwork.value) {
+      successMessage.value = message;
+    }
+    return result;
+  };
+
   const commitStake = (amount: bigint) => commitEarnTransaction("stake", buildRequest.stake(amount));
   const commitWithdraw = (amount: bigint) => commitEarnTransaction("withdraw", buildRequest.withdraw(amount));
   const commitActivate = () => commitEarnTransaction("activate", buildRequest.activate());
   const commitClaim = (receiver: Address) => commitEarnTransaction("claim", buildRequest.claim(receiver));
   const commitServiceClaim = async (page: ServicePage) => {
-    if (status.value !== "not-started" && status.value !== "done") return;
+    if (isBusy.value) return;
     return await commitEarnTransaction(
       "claimService",
       serviceClaimRequest(page, requireAccountAddress(), requireContracts().issuer, selectedNetwork.value.id),
@@ -232,13 +278,13 @@ export default () => {
     // commitEarnTransaction marks the flow busy, so guard and set the busy
     // status synchronously here — otherwise rapid double-clicks during that
     // window could start duplicate approve/fund flows.
-    if (status.value !== "not-started" && status.value !== "done") return;
+    if (isBusy.value) return;
     error.value = undefined;
     action.value = "fundGasTank";
     status.value = "processing";
-    let needsApproval: boolean;
     try {
       const owner = requireAccountAddress();
+      const network = selectedNetwork.value;
       const gasTank = requireGasTank();
       const client = earnStore.getEarnPublicClient();
       const allowance = await client.readContract({
@@ -247,17 +293,18 @@ export default () => {
         functionName: "allowance",
         args: [owner, gasTank],
       });
-      needsApproval = allowance < amount;
+      // Both wallet prompts must belong to the account that requested this allowance.
+      checkSender(owner, network);
+      if (allowance < amount) {
+        const approveReceipt = await commitEarnTransaction("approveGasTank", buildRequest.approveGasTank(amount));
+        if (!approveReceipt) return;
+        checkSender(owner, network);
+      }
+      return await commitEarnTransaction("fundGasTank", buildRequest.fundGasTank(amount));
     } catch (err) {
       error.value = formatError(err as Error);
       status.value = "not-started";
-      return;
     }
-    if (needsApproval) {
-      const approveReceipt = await commitEarnTransaction("approveGasTank", buildRequest.approveGasTank(amount));
-      if (!approveReceipt) return;
-    }
-    return await commitEarnTransaction("fundGasTank", buildRequest.fundGasTank(amount));
   };
   const commitWithdrawGasTank = (amount: bigint) =>
     commitEarnTransaction("withdrawGasTank", buildRequest.withdrawGasTank(amount));
@@ -281,6 +328,12 @@ export default () => {
     error,
     transactionHash,
     receipt,
+    switching,
+    isBusy,
+    isActionBusy,
+    successMessage,
+    lastTransactionUrl,
+    runDashboardAction,
 
     commitStake,
     commitWithdraw,

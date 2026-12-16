@@ -40,7 +40,7 @@
       <!-- Gas tank (prepaid zkSYS gas) -->
       <template v-if="isConnected && isGasTankAvailable">
         <TypographyCategoryLabel>Gas tank</TypographyCategoryLabel>
-        <EarnGasTankCard />
+        <EarnGasTankCard :key="`${selectedNetwork.id}:${account.address}`" />
       </template>
 
       <!-- Network stats -->
@@ -80,7 +80,7 @@ import useSentrySeniority from "@/composables/zksys/useSentrySeniority";
 const earnStore = useZkSysEarnStore();
 const { label: seniorityLabel, refresh: refreshSeniority } = useSentrySeniority();
 const onboardStore = useOnboardStore();
-const { isConnected } = storeToRefs(onboardStore);
+const { account, isConnected } = storeToRefs(onboardStore);
 const { selectedNetwork } = storeToRefs(useNetworkStore());
 const { isEarnAvailable, isGasTankAvailable, networkStatsError } = storeToRefs(earnStore);
 

@@ -482,7 +482,11 @@ export const useZkSysEarnStore = defineStore("zkSysEarn", () => {
     return count;
   });
 
-  onboardStore.subscribeOnAccountChange(() => {
+  onboardStore.subscribeOnAccountChange((address) => {
+    // A missing denominator can require a sender-specific simulation. Keep shared totals cached otherwise.
+    if (address && (networkStatsInProgress.value || networkStats.value?.totalWeight === undefined)) {
+      resetNetworkStats();
+    }
     resetUserPosition();
     resetGasTankPosition();
   });

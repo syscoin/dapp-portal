@@ -4,7 +4,7 @@ import { computed, proxyRefs, ref } from "vue";
 
 import usePromise from "../composables/usePromise";
 import useEarnTransactions from "../composables/zksys/useEarnTransactions";
-import { ZKSYS_ISSUER_ABI } from "../data/abis/zksysEarnAbi";
+import { ZKSYS_GAS_TANK_ABI, ZKSYS_ISSUER_ABI, ZKSYS_TOKEN_ABI } from "../data/abis/zksysEarnAbi";
 import { rewardWeights, serviceClaimRequest, serviceRewards } from "../utils/serviceRewards";
 import { zkSysFormatShare } from "../utils/zksysEarn";
 
@@ -69,6 +69,7 @@ beforeEach(() => {
   vi.stubGlobal("storeToRefs", (store: unknown) => store);
   vi.stubGlobal("formatError", (e: Error) => e);
   vi.stubGlobal("useNetworkStore", () => ({ selectedNetwork: network }));
+  vi.stubGlobal("useZkSyncWalletStore", () => ({ isCorrectNetworkSet: true }));
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -257,13 +258,82 @@ describe("Earn rewards", () => {
     expect(() => serviceClaimRequest({ ...page, periods: [5n, 5n] }, member, issuer, chainId)).toThrow();
   });
 
-  async function positionStore(account = ref<{ address?: Address }>({ address: member })) {
+  async function positionStore(
+    account = ref<{ address?: Address }>({ address: member }),
+    subscribeOnAccountChange = vi.fn()
+  ) {
     vi.useFakeTimers();
     vi.stubGlobal("defineStore", (_name: string, setup: () => object) => () => proxyRefs(setup()));
-    vi.stubGlobal("useOnboardStore", () => ({ account, subscribeOnAccountChange: vi.fn() }));
+    vi.stubGlobal("useOnboardStore", () => ({ account, subscribeOnAccountChange }));
     const { useZkSysEarnStore } = await import("../store/zksys/earn");
     return useZkSysEarnStore();
   }
+
+  it("checks sender-dependent Sync eligibility on connect and account changes without waiting for the cache", async () => {
+    const client = fixture({
+      currentPeriod: 1n,
+      periodsPerYear: 1n,
+      maxSupply: 500n,
+      currentRewardDenominator: new Error("ServiceNotActivated()"),
+    });
+    const account = ref<{ address?: Address }>({});
+    const subscribe = vi.fn();
+    const store = await positionStore(account, subscribe);
+    const [notify] = subscribe.mock.calls[0];
+    await Promise.all([store.requestStaticConfig(), store.requestNetworkSummary()]);
+    expect(store.canDistribute).toBe(false);
+    expect(client.simulateContract).not.toHaveBeenCalled();
+
+    client.simulateContract.mockResolvedValue({ result: 100n });
+    for (const address of [member, source] as const) {
+      account.value.address = address;
+      notify(address);
+      expect(store.canDistribute).toBe(false);
+      await store.requestNetworkSummary();
+      expect(client.simulateContract).toHaveBeenLastCalledWith(expect.objectContaining({ account: address }));
+      expect(store.canDistribute).toBe(true);
+    }
+  });
+
+  it("discards a Sync simulation started by the previous account", async () => {
+    const client = fixture({ currentPeriod: 1n, currentRewardDenominator: new Error("ServiceNotActivated()") });
+    const account = ref<{ address?: Address }>({ address: member });
+    const subscribe = vi.fn();
+    const store = await positionStore(account, subscribe);
+    const [notify] = subscribe.mock.calls[0];
+    let resolveOld!: (value: { result: bigint }) => void;
+    const started = new Promise<void>((resolve) => {
+      client.simulateContract.mockImplementationOnce(
+        () =>
+          new Promise<{ result: bigint }>((_resolve) => {
+            resolveOld = _resolve;
+            resolve();
+          })
+      );
+    });
+    const old = store.requestNetworkStats();
+    await started;
+    account.value.address = source;
+    notify(source);
+    client.simulateContract.mockResolvedValue({ result: 100n });
+    const next = store.requestNetworkStats();
+    resolveOld({ result: 0n });
+    await Promise.all([old, next]);
+    expect(store.networkStats).toMatchObject({ simulatedFor: source, canCheckpoint: true });
+  });
+
+  it("keeps network-wide stats cached on account changes when the denominator is known", async () => {
+    const account = ref<{ address?: Address }>({ address: source });
+    const subscribe = vi.fn();
+    const known = fixture();
+    const shared = await positionStore(account, subscribe);
+    await shared.requestNetworkStats();
+    known.readContract.mockClear();
+    account.value.address = member;
+    subscribe.mock.calls[0][0](member);
+    await shared.requestNetworkStats();
+    expect(known.readContract).not.toHaveBeenCalled();
+  });
 
   it("clears a verified share after an issuer change without hiding stake or base rewards", async () => {
     const client = fixture({ stakeOf: 45n, pendingRewards: 17n, weightOf: 110n, totalWeight: 220n });
@@ -458,5 +528,106 @@ describe("Earn rewards", () => {
     account.address = source;
     await changed;
     expect(mocks.send).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Gas tank funding", () => {
+  function funding(allowance: bigint) {
+    const client = fixture({ allowance });
+    const account = { address: member };
+    const selectedNetwork = ref({ ...network.value });
+    const wait = vi.fn(() => Promise.resolve({ status: "success" }));
+    const store = {
+      getEarnPublicClient: () => ({ ...client, waitForTransactionReceipt: wait }),
+      earnContracts: { token: issuer, gasTank: source },
+      refresh: vi.fn(() => Promise.resolve()),
+    };
+    vi.stubGlobal("useOnboardStore", () => ({ account }));
+    vi.stubGlobal("useZkSysEarnStore", () => store);
+    vi.stubGlobal("useNetworkStore", () => ({ selectedNetwork }));
+    mocks.send.mockResolvedValue("0x11");
+    return { api: useEarnTransactions(), account, selectedNetwork, wait };
+  }
+
+  it.each(["account", "network", "declined", "unchanged"])(
+    "checks the sender after switching networks (%s)",
+    async (change) => {
+      const wallet = { isCorrectNetworkSet: false, setCorrectNetwork: vi.fn(() => Promise.resolve()) };
+      vi.stubGlobal("useZkSyncWalletStore", () => wallet);
+      const { account, selectedNetwork, api } = funding(10n);
+      const action = vi.fn(() => Promise.resolve(true));
+      const pending = api.runDashboardAction(action, "Done");
+      const duplicate = api.runDashboardAction(action, "Duplicate");
+      wallet.isCorrectNetworkSet = change !== "declined";
+      if (change === "account") account.address = source;
+      if (change === "network") selectedNetwork.value = { ...selectedNetwork.value, id: 5757 };
+      await Promise.all([pending, duplicate]);
+      expect(wallet.setCorrectNetwork).toHaveBeenCalledTimes(1);
+      expect(action).toHaveBeenCalledTimes(change === "unchanged" ? 1 : 0);
+      expect(api.isBusy.value).toBe(false);
+      expect(api.successMessage.value).toBe(change === "unchanged" ? "Done" : "");
+    }
+  );
+
+  it("does not show a confirmed transaction from a previous account on the new account", async () => {
+    const { account, api } = funding(10n);
+    const pending = api.runDashboardAction(() => Promise.resolve(true), "Done");
+    account.address = source;
+    await pending;
+    expect(api.successMessage.value).toBe("");
+  });
+
+  it.each([0n, 10n])("does not follow a different account while reading allowance %s", async (allowance) => {
+    const { api, account } = funding(allowance);
+    const pending = api.commitFundGasTank(10n);
+    account.address = source;
+    await pending;
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(api.error.value?.message).toContain("account or network changed");
+    expect(api.status.value).toBe("not-started");
+  });
+
+  it.each(["account", "network"])("stops before funding if the %s changes during approval", async (change) => {
+    const { api, account, selectedNetwork, wait } = funding(0n);
+    wait.mockImplementationOnce(() => {
+      if (change === "account") account.address = source;
+      else selectedNetwork.value = { ...selectedNetwork.value, id: 5757 };
+      return Promise.resolve({ status: "success" });
+    });
+    await api.commitFundGasTank(10n);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send).toHaveBeenCalledWith({}, expect.objectContaining({ account: member, chainId, to: issuer }));
+    expect(api.error.value?.message).toContain("account or network changed");
+    expect(api.status.value).toBe("not-started");
+  });
+
+  it.each([0n, 10n])("funds the same account once, approving only when needed with allowance %s", async (allowance) => {
+    const { api } = funding(allowance);
+    await Promise.all([api.commitFundGasTank(10n), api.commitFundGasTank(10n)]);
+    const sends = mocks.send.mock.calls.map(([, tx]) => tx);
+    expect(sends).toHaveLength(allowance ? 1 : 2);
+    for (const tx of sends) expect(tx).toMatchObject({ account: member, chainId });
+    if (!allowance) {
+      expect(sends[0].to).toBe(issuer);
+      expect(decodeFunctionData({ abi: ZKSYS_TOKEN_ABI, data: sends[0].data })).toMatchObject({
+        functionName: "approve",
+        args: [source, 10n],
+      });
+    }
+    const fund = sends[sends.length - 1];
+    expect(fund.to).toBe(source);
+    expect(decodeFunctionData({ abi: ZKSYS_GAS_TANK_ABI, data: fund.data })).toMatchObject({
+      functionName: "fund",
+      args: [10n],
+    });
+    expect(api.status.value).toBe("done");
+  });
+
+  it("does not fund after a reverted approval", async () => {
+    const { api, wait } = funding(0n);
+    wait.mockResolvedValueOnce({ status: "reverted" });
+    await api.commitFundGasTank(10n);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(api.status.value).toBe("not-started");
   });
 });
