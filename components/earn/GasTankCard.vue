@@ -11,12 +11,8 @@
           instead of native {{ stakeSymbol }} — withdraw unused credit anytime.
         </p>
       </div>
-      <CommonButtonLabel
-        variant="light"
-        :disabled="gasTankPositionInProgress || userPositionInProgress || gasTankStatsInProgress"
-        @click="refreshTank()"
-      >
-        Refresh
+      <CommonButtonLabel variant="light" :disabled="refreshing" @click="refreshTank()">
+        {{ refreshing ? "Refreshing…" : "Refresh" }}
       </CommonButtonLabel>
     </div>
 
@@ -31,14 +27,14 @@
           <div class="row-info">
             <div class="row-label">Prepaid gas credit</div>
             <div class="row-value">
-              <CommonContentLoader v-if="loading" :length="12" />
-              <template v-else>{{ zkSysFormatTokenCompact(credit) }} ZKSYS</template>
+              <CommonContentLoader v-if="gasTankPositionInProgress && !tank" :length="12" />
+              <template v-else>{{ zkSysFormatTokenCompact(tank?.credit ?? 0n) }} ZKSYS</template>
             </div>
-            <div v-if="!loading" class="row-sub">
+            <div class="row-sub">
               Wallet balance:
-              <CommonContentLoader v-if="userPositionInProgress && !userPosition" :length="8" />
-              <template v-else-if="userPositionError || !userPosition">Unavailable</template>
-              <template v-else>{{ zkSysFormatTokenCompact(walletBalance) }} ZKSYS</template>
+              <CommonContentLoader v-if="userPositionInProgress && !wallet" :length="8" />
+              <template v-else-if="!wallet">Unavailable</template>
+              <template v-else>{{ zkSysFormatTokenCompact(wallet.tokenBalance) }} ZKSYS</template>
             </div>
           </div>
           <div class="row-actions">
@@ -66,7 +62,12 @@
             <div class="form-controls">
               <CommonSmallInput v-model="amount" placeholder="0.0" type="text" class="form-input">
                 <template #right>
-                  <button type="button" class="form-max" :disabled="maxEstimateInProgress" @click="setMaxAmount()">
+                  <button
+                    type="button"
+                    class="form-max"
+                    :disabled="maxEstimateInProgress || !maxAmount"
+                    @click="setMaxAmount()"
+                  >
                     {{ maxEstimateInProgress ? "…" : "Max" }}
                   </button>
                 </template>
@@ -112,16 +113,16 @@
               </span>
             </div>
             <div class="row-value">
-              <CommonContentLoader v-if="statsLoading" :length="12" />
-              <template v-else-if="gasTankStatsError || !stats">Unavailable</template>
+              <CommonContentLoader v-if="gasTankStatsInProgress && !stats" :length="12" />
+              <template v-else-if="!stats">Unavailable</template>
               <template v-else>{{ zkSysFormatTokenCompact(stats.totalCredits) }} ZKSYS</template>
             </div>
-            <div v-if="!statsLoading && surplus > 0n" class="row-sub">
+            <div v-if="surplus > 0n" class="row-sub">
               {{ zkSysFormatTokenCompact(surplus) }} ZKSYS of spent fees awaiting burn
             </div>
           </div>
           <div v-if="surplus > 0n" class="row-actions">
-            <CommonButton size="xs" :disabled="isBusy" @click="burn()">
+            <CommonButton size="xs" :disabled="isBusy || !canBurn" @click="burn()">
               <CommonSpinner v-if="isActionBusy('burnSurplus')" class="h-4 w-4" variant="text-color" />
               <template v-else>Burn</template>
             </CommonButton>
@@ -161,6 +162,8 @@ import { formatUnits } from "viem";
 import useEarnTransactions from "@/composables/zksys/useEarnTransactions";
 import { zkSysFormatTokenCompact } from "@/utils/zksysEarn";
 
+import type { Ref } from "vue";
+
 const earnStore = useZkSysEarnStore();
 const { selectedNetwork } = storeToRefs(useNetworkStore());
 const {
@@ -170,7 +173,7 @@ const {
   gasTankPosition,
   gasTankPositionInProgress,
   gasTankPositionError,
-  gasTankStats: stats,
+  gasTankStats,
   gasTankStatsInProgress,
   gasTankStatsError,
 } = storeToRefs(earnStore);
@@ -191,11 +194,30 @@ const {
 } = useEarnTransactions();
 
 const stakeSymbol = computed(() => selectedNetwork.value.nativeCurrency?.symbol ?? "SYS");
-const loading = computed(() => gasTankPositionInProgress.value && !gasTankPosition.value);
-const statsLoading = computed(() => gasTankStatsInProgress.value && !stats.value);
-const credit = computed(() => gasTankPosition.value?.credit ?? 0n);
-const walletBalance = computed(() => (userPositionError.value ? 0n : userPosition.value?.tokenBalance ?? 0n));
-const surplus = computed(() => (gasTankStatsError.value ? 0n : stats.value?.surplus ?? 0n));
+const refreshing = computed(
+  () => gasTankPositionInProgress.value || userPositionInProgress.value || gasTankStatsInProgress.value
+);
+
+// A retry clears the error before replacing the result. Keep a value visible during a poll only if
+// this card already saw the read succeed. A card opened mid-request must wait for its first result.
+function visibleDuringPoll<T>(value: Ref<T>, pending: Ref<boolean>, error: Ref<unknown>) {
+  const ready = ref(false);
+  watch(
+    pending,
+    (busy) => {
+      if (!busy) ready.value = !error.value;
+    },
+    { immediate: true, flush: "sync" }
+  );
+  return computed(() => (ready.value && !error.value ? value.value : undefined));
+}
+const tank = visibleDuringPoll(gasTankPosition, gasTankPositionInProgress, gasTankPositionError);
+const wallet = visibleDuringPoll(userPosition, userPositionInProgress, userPositionError);
+const stats = visibleDuringPoll(gasTankStats, gasTankStatsInProgress, gasTankStatsError);
+const credit = computed(() => (gasTankPositionInProgress.value ? 0n : tank.value?.credit ?? 0n));
+const walletBalance = computed(() => (userPositionInProgress.value ? 0n : wallet.value?.tokenBalance ?? 0n));
+const surplus = computed(() => stats.value?.surplus ?? 0n);
+const canBurn = computed(() => !gasTankStatsInProgress.value && surplus.value > 0n);
 
 const mode = ref<"fund" | "withdraw" | undefined>();
 const amount = ref("");
@@ -274,9 +296,11 @@ const setMaxAmount = async () => {
   if (mode.value === "withdraw" && withdrawPrepayment.value === undefined) {
     await refreshWithdrawPrepayment();
   }
-  amount.value = formatUnits(maxAmount.value, 18);
+  if (maxAmount.value) amount.value = formatUnits(maxAmount.value, 18);
 };
 const amountError = computed(() => {
+  if (mode.value === "withdraw" && gasTankPositionInProgress.value) return "Refreshing your prepaid credit…";
+  if (mode.value === "fund" && userPositionInProgress.value) return "Refreshing your wallet balance…";
   if (mode.value === "fund" && (userPositionError.value || !userPosition.value))
     return "Refresh your wallet balance to fund the gas tank.";
   if (!amount.value) return "";
@@ -330,8 +354,16 @@ const confirmAction = async () => {
   );
   if (receipt) closeForm();
 };
-const burn = () =>
-  runAction(() => commitBurnSurplus(), "Surplus burned — spent fees are permanently removed from supply.");
+const burn = () => {
+  if (!canBurn.value) return;
+  return runAction(() => {
+    if (!canBurn.value) {
+      displayedError.value = new Error("Check the gas tank surplus again before burning spent fees.");
+      return;
+    }
+    return commitBurnSurplus();
+  }, "Surplus burned — spent fees are permanently removed from supply.");
+};
 
 const refreshTank = () => earnStore.refresh().catch(() => undefined);
 </script>
