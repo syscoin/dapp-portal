@@ -42,6 +42,7 @@ export const getSyscoinWithdrawalFeeEstimationAmount = (requestedAmount: bigint)
   requestedAmount > 0n ? requestedAmount : 1n;
 
 export const SYSCOIN_BRIDGEHUB_ABI = parseAbi([
+  "function getZKChain(uint256 chainId) view returns (address)",
   "function chainAssetHandler() view returns (address)",
   "function l2TransactionBaseCost(uint256 chainId, uint256 gasPrice, uint256 l2GasLimit, uint256 l2GasPerPubdataByteLimit) view returns (uint256)",
   "function requestL2TransactionDirect((uint256 chainId, uint256 mintValue, address l2Contract, uint256 l2Value, bytes l2Calldata, uint256 l2GasLimit, uint256 l2GasPerPubdataByteLimit, bytes[] factoryDeps, address refundRecipient) request) payable returns (bytes32 canonicalTxHash)",
