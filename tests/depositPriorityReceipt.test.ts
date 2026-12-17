@@ -99,9 +99,10 @@ describe("deposit priority receipts", () => {
       priority(bridge.sharedBridgeAddress, otherHash),
       priority(mailbox, l2Hash),
     ]);
-    assert.equal(client.waitForTransactionReceipt.mock.calls[0][0].hash, l1Hash);
+    assert.equal(client.waitForTransactionReceipt.mock.calls[0]?.[0].hash, l1Hash);
     assert.deepEqual(provider.getTransactionReceipt.mock.calls, [[l2Hash]]);
-    const lookup = client.readContract.mock.calls[0][0];
+    const lookup = client.readContract.mock.calls[0]?.[0];
+    assert.ok(lookup);
     assert.equal(lookup.address, bridge.bridgehubAddress);
     assert.equal(lookup.functionName, "getZKChain");
     assert.deepEqual(lookup.args, [57057n]);
@@ -131,8 +132,10 @@ describe("deposit priority receipts", () => {
     provider.getBridgehubContractAddress.mockResolvedValue(gateway);
     provider.getTransactionReceipt.mockResolvedValue({ status: 0 });
     const result = await refresh([priority(getAddress(mailbox), l2Hash)]);
-    assert.equal(client.readContract.mock.calls[0][0].address, gateway);
-    assert.deepEqual(client.readContract.mock.calls[0][0].args, [324n]);
+    const lookup = client.readContract.mock.calls[0]?.[0];
+    assert.ok(lookup);
+    assert.equal(lookup.address, gateway);
+    assert.deepEqual(lookup.args, [324n]);
     assert.equal(result.info.failed, true);
     assert.equal(result.info.toTransactionHash, l2Hash);
   });

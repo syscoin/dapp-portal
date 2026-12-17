@@ -158,9 +158,9 @@ describe("Earn rewards", () => {
     mocks.send.mockResolvedValue("0x" + "f".repeat(64));
     await api.commitDistribute();
     expect(client.simulateContract).toHaveBeenCalledWith(expect.objectContaining(request));
-    expect(client.simulateContract.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]);
+    expect(client.simulateContract).toHaveBeenCalledBefore(mocks.send);
     expect(mocks.send).toHaveBeenCalledTimes(1);
-    const [, tx] = mocks.send.mock.calls[0];
+    const tx = mocks.send.mock.calls[0]?.[1];
     expect(tx).toMatchObject({ account: member, chainId, to: issuer, value: 0n });
     expect(decodeFunctionData({ abi: ZKSYS_ISSUER_ABI, data: tx.data }).functionName).toBe("distribute");
   });
@@ -221,7 +221,7 @@ describe("Earn rewards", () => {
     mocks.send.mockResolvedValue("0x" + "f".repeat(64));
     await api.commitDistribute();
     expect(mocks.send).toHaveBeenCalledTimes(1);
-    expect(mocks.send.mock.calls[0][1].to).toBe(issuer);
+    expect(mocks.send.mock.calls[0]?.[1].to).toBe(issuer);
   });
 
   it("offers Sync before the first service checkpoint with zero weight and a 65-period backlog", async () => {
@@ -279,7 +279,8 @@ describe("Earn rewards", () => {
     const account = ref<{ address?: Address }>({});
     const subscribe = vi.fn();
     const store = await positionStore(account, subscribe);
-    const [notify] = subscribe.mock.calls[0];
+    const notify = subscribe.mock.calls[0]?.[0];
+    expect(notify).toBeTypeOf("function");
     await Promise.all([store.requestStaticConfig(), store.requestNetworkSummary()]);
     expect(store.canDistribute).toBe(false);
     expect(client.simulateContract).not.toHaveBeenCalled();
@@ -300,7 +301,8 @@ describe("Earn rewards", () => {
     const account = ref<{ address?: Address }>({ address: member });
     const subscribe = vi.fn();
     const store = await positionStore(account, subscribe);
-    const [notify] = subscribe.mock.calls[0];
+    const notify = subscribe.mock.calls[0]?.[0];
+    expect(notify).toBeTypeOf("function");
     let resolveOld!: (value: { result: bigint }) => void;
     const started = new Promise<void>((resolve) => {
       client.simulateContract.mockImplementationOnce(
@@ -330,7 +332,9 @@ describe("Earn rewards", () => {
     await shared.requestNetworkStats();
     known.readContract.mockClear();
     account.value.address = member;
-    subscribe.mock.calls[0][0](member);
+    const notify = subscribe.mock.calls[0]?.[0];
+    expect(notify).toBeTypeOf("function");
+    notify(member);
     await shared.requestNetworkStats();
     expect(known.readContract).not.toHaveBeenCalled();
   });
