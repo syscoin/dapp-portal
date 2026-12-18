@@ -24,7 +24,9 @@
       </div>
       <EarnChart v-if="stakingData" type="line" :data="stakingData" :options="stakingOptions" :height="220" />
       <CommonContentLoader v-else-if="stakingHistoryInProgress" class="chart-loader" />
-      <CommonEmptyBlock v-else class="chart-empty">No staking activity indexed yet</CommonEmptyBlock>
+      <CommonEmptyBlock v-else class="chart-empty">
+        {{ !hasHistoryApi || stakingHistoryError ? "Staking history unavailable" : "No staking activity indexed yet" }}
+      </CommonEmptyBlock>
     </CommonContentBlock>
 
     <div class="chart-pair">
@@ -38,20 +40,24 @@
         </div>
         <EarnChart v-if="rewardsData" type="bar" :data="rewardsData" :height="200" />
         <CommonContentLoader v-else-if="rewardsHistoryInProgress" class="chart-loader" />
-        <CommonEmptyBlock v-else class="chart-empty">No reward distributions yet</CommonEmptyBlock>
+        <CommonEmptyBlock v-else class="chart-empty">
+          {{ !hasHistoryApi || rewardsHistoryError ? "Reward history unavailable" : "No reward distributions yet" }}
+        </CommonEmptyBlock>
       </CommonContentBlock>
 
-      <!-- Total reward weight -->
+      <!-- Registered weight -->
       <CommonContentBlock class="chart-block">
         <div class="chart-header">
           <div>
-            <div class="chart-title">Total reward weight</div>
-            <div class="chart-subtitle">Stake/sentry weight per period</div>
+            <div class="chart-title">Registered weight</div>
+            <div class="chart-subtitle">Stake and Sentry weight before service eligibility</div>
           </div>
         </div>
         <EarnChart v-if="weightData" type="line" :data="weightData" :options="weightOptions" :height="200" />
         <CommonContentLoader v-else-if="weightHistoryInProgress" class="chart-loader" />
-        <CommonEmptyBlock v-else class="chart-empty">No weight activity indexed yet</CommonEmptyBlock>
+        <CommonEmptyBlock v-else class="chart-empty">
+          {{ !hasHistoryApi || weightHistoryError ? "Weight history unavailable" : "No weight activity indexed yet" }}
+        </CommonEmptyBlock>
       </CommonContentBlock>
     </div>
   </div>
@@ -71,18 +77,22 @@ const WARNING = "#E5AF00";
 const earnStore = useZkSysEarnStore();
 const { staticConfig, networkStats } = storeToRefs(earnStore);
 const { selectedNetwork } = storeToRefs(useNetworkStore());
+const hasHistoryApi = computed(() => !!selectedNetwork.value.syscoinBridge?.l2BlockscoutApiUrl);
 const stakeSymbol = computed(() => selectedNetwork.value.nativeCurrency?.symbol ?? "SYS");
 
 const {
   buildIssuanceSchedule,
   stakingHistory,
   stakingHistoryInProgress,
+  stakingHistoryError,
   requestStakingHistory,
   rewardsHistory,
   rewardsHistoryInProgress,
+  rewardsHistoryError,
   requestRewardsHistory,
   weightHistory,
   weightHistoryInProgress,
+  weightHistoryError,
   requestWeightHistory,
 } = useEarnCharts();
 
@@ -238,14 +248,14 @@ const rewardsData = computed<ChartData<"bar"> | undefined>(() => {
   };
 });
 
-// --- Total reward weight ---
+// --- Registered weight ---
 const weightData = computed<ChartData<"line"> | undefined>(() => {
   const points = weightHistory.value;
   if (!points || points.length < 2) return undefined;
   return {
     datasets: [
       {
-        label: "Total reward weight",
+        label: "Registered weight",
         data: points,
         borderColor: PRIMARY,
         backgroundColor: "rgba(32, 94, 254, 0.12)",

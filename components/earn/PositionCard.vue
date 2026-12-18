@@ -45,7 +45,7 @@
               Active weight
               <span
                 v-tooltip="
-                  'Weight determines your share of each period\'s zkSYS emission. 1 staked SYS equals 1 weight; sentry nodes add weight from Syscoin L1.'
+                  'The issuer counts active stake and eligible Sentry weight. Proving rewards depend on completed duties.'
                 "
                 class="row-hint"
               >
@@ -54,12 +54,15 @@
             </div>
             <div class="row-value">
               <CommonContentLoader v-if="loading" :length="12" />
-              <template v-else>{{ zkSysFormatTokenCompact(position?.activeWeight ?? 0n) }}</template>
+              <template v-else-if="position?.activeWeight !== undefined">{{
+                zkSysFormatTokenCompact(position.activeWeight)
+              }}</template>
+              <template v-else>Unavailable</template>
             </div>
-            <div v-if="!loading" class="row-sub">
-              {{ networkShare }} of network
+            <div v-if="!loading && networkShare !== undefined" class="row-sub">
+              {{ networkShare }} of active weight
               <template v-if="(position?.activeSentryNodeWeight ?? 0n) > 0n">
-                · stake {{ zkSysFormatTokenCompact(position?.activeStakeWeight ?? 0n) }} + sentry
+                · registered stake {{ zkSysFormatTokenCompact(position?.activeStakeWeight ?? 0n) }} and Sentry weight
                 {{ zkSysFormatTokenCompact(position?.activeSentryNodeWeight ?? 0n) }}
               </template>
             </div>
@@ -91,7 +94,7 @@
         <!-- Claimable rewards -->
         <div class="position-row">
           <div class="row-info">
-            <div class="row-label">Claimable rewards</div>
+            <div class="row-label">Base rewards</div>
             <div class="row-value">
               <CommonContentLoader v-if="loading" :length="12" />
               <template v-else>{{ zkSysFormatTokenCompact(position?.pendingRewards ?? 0n) }} ZKSYS</template>
@@ -110,14 +113,52 @@
           </div>
         </div>
 
+        <div v-if="position?.serviceAvailable" class="position-row">
+          <div class="row-info">
+            <div class="row-label">Proving rewards</div>
+            <div v-if="checking" class="row-sub">Checking finalized periods…</div>
+            <div v-else-if="serviceError" class="row-sub">Could not read proving rewards from this issuer.</div>
+            <template v-else-if="page">
+              <div class="row-value">{{ zkSysFormatTokenCompact(page.amount) }} ZKSYS</div>
+              <div class="row-sub">
+                Periods {{ page.from }}–{{ page.to - 1n }}
+                <CommonButtonLabel v-if="page.older !== undefined" :disabled="isBusy" @click="checkService(page.older)">
+                  Older
+                </CommonButtonLabel>
+                <CommonButtonLabel v-if="page.newer !== undefined" :disabled="isBusy" @click="checkService(page.newer)">
+                  Newer
+                </CommonButtonLabel>
+              </div>
+            </template>
+            <div v-else class="row-sub">
+              {{ checked ? "No finalized service periods yet" : "Claim with your proving subscription account" }}
+            </div>
+          </div>
+          <div class="row-actions">
+            <CommonButton size="xs" :disabled="checking || isBusy || !position" @click="checkService()">
+              {{ checked ? "Refresh" : "Check" }}
+            </CommonButton>
+            <CommonButton
+              v-if="page?.amount"
+              size="xs"
+              variant="primary"
+              :disabled="isBusy || checking"
+              @click="claimService"
+            >
+              <CommonSpinner v-if="isActionBusy('claimService')" class="h-4 w-4" variant="text-color" />
+              <template v-else>Claim</template>
+            </CommonButton>
+          </div>
+        </div>
+
         <!-- Awaiting distribution -->
-        <div v-if="showDistributeRow" class="position-row">
+        <div v-if="canDistribute" class="position-row">
           <div class="row-info">
             <div class="row-label">
               Awaiting distribution
               <span
                 v-tooltip="
-                  'Rewards for closed periods are only credited once anyone triggers the daily distribution on the issuer contract. Sync runs it for the whole network.'
+                  'Anyone can sync rewards for the whole network. Each sync processes up to 64 service periods and skips periods with no eligible weight.'
                 "
                 class="row-hint"
               >
@@ -125,7 +166,7 @@
               </span>
             </div>
             <div class="row-value">{{ zkSysFormatTokenCompact(undistributedRewards) }} ZKSYS</div>
-            <div class="row-sub">Network-wide rewards not yet credited to claimable balances</div>
+            <div class="row-sub">Scheduled rewards for closed periods across the network</div>
           </div>
           <div class="row-actions">
             <CommonButton size="xs" :disabled="isBusy" @click="distribute()">
@@ -175,6 +216,7 @@ import {
 } from "@heroicons/vue/24/outline";
 
 import useEarnTransactions from "@/composables/zksys/useEarnTransactions";
+import { serviceRewards } from "@/utils/serviceRewards";
 import {
   zkSysEffectivePeriodStartTime,
   zkSysFormatDuration,
@@ -186,14 +228,12 @@ import type { Address } from "viem";
 
 const earnStore = useZkSysEarnStore();
 const onboardStore = useOnboardStore();
-const eraWalletStore = useZkSyncWalletStore();
-const { isCorrectNetworkSet } = storeToRefs(eraWalletStore);
 const { selectedNetwork } = storeToRefs(useNetworkStore());
 const {
   userPosition: position,
   userPositionInProgress,
   userPositionError,
-  networkStats,
+  canDistribute,
   staticConfig,
   hasPendingWeight,
   hasPendingStakeWeight,
@@ -208,23 +248,25 @@ const {
 } = storeToRefs(earnStore);
 
 const {
-  status: txStatus,
-  action: txAction,
-  error: actionError,
-  transactionHash,
+  error: displayedError,
+  isBusy,
+  isActionBusy,
+  successMessage,
+  lastTransactionUrl,
+  runDashboardAction: runAction,
   commitActivate,
   commitClaim,
+  commitServiceClaim,
   commitDistribute,
 } = useEarnTransactions();
 
 const stakeSymbol = computed(() => selectedNetwork.value.nativeCurrency?.symbol ?? "SYS");
 const loading = computed(() => userPositionInProgress.value && !position.value);
-const isBusy = computed(() => txStatus.value !== "not-started" && txStatus.value !== "done");
-const isActionBusy = (name: string) => isBusy.value && txAction.value === name;
-
-const networkShare = computed(() =>
-  zkSysFormatShare(position.value?.activeWeight ?? 0n, networkStats.value?.totalWeight ?? 0n)
-);
+const networkShare = computed(() => {
+  const { activeWeight, rewardDenominator } = position.value ?? {};
+  if (activeWeight === undefined || rewardDenominator === undefined) return undefined;
+  return zkSysFormatShare(activeWeight, rewardDenominator);
+});
 
 const now = ref(Date.now());
 const { stop: stopClock } = useInterval(() => {
@@ -247,7 +289,7 @@ const pendingComponentLine = (label: string, delta: bigint, effectivePeriod: big
     const secondsLeft = Number(readyAt) - Math.floor(now.value / 1000);
     if (secondsLeft > 0) countdown = ` (~${zkSysFormatDuration(secondsLeft)})`;
   }
-  return `${amount} — activates in period ${effectivePeriod}${countdown}`;
+  return `${amount} — ready to activate in period ${effectivePeriod}${countdown}`;
 };
 const pendingComponentLines = computed(() => {
   if (!position.value) return [];
@@ -275,39 +317,48 @@ const pendingComponentLines = computed(() => {
   return lines;
 });
 
-const showDistributeRow = computed(() => {
-  return undistributedRewards.value > 0n && (networkStats.value?.totalWeight ?? 0n) > 0n;
+const cursor = ref<bigint>();
+const checked = ref(false);
+const {
+  result: page,
+  inProgress: checking,
+  error: serviceError,
+  execute: readService,
+  reset: resetService,
+} = usePromise(async () => {
+  const address = onboardStore.account.address;
+  const issuer = earnStore.earnContracts?.issuer;
+  if (!position.value?.serviceAvailable || !address || !issuer) return;
+  return await serviceRewards(
+    earnStore.getEarnPublicClient(),
+    selectedNetwork.value.id,
+    issuer,
+    address as Address,
+    cursor.value
+  );
 });
 
-const successMessage = ref("");
-const networkSwitchError = ref<Error | undefined>();
-const displayedError = computed(() => actionError.value ?? networkSwitchError.value);
-const lastTransactionUrl = computed(() => {
-  if (!transactionHash.value || !selectedNetwork.value.blockExplorerUrl) return undefined;
-  return `${selectedNetwork.value.blockExplorerUrl}/tx/${transactionHash.value}`;
-});
-
-const runAction = async (fn: () => Promise<unknown>, message: string) => {
-  successMessage.value = "";
-  // SYSCOIN: dashboard actions send L2 transactions directly, so mirror the
-  // TransactionFooter network guard and switch the wallet to the zkSYS L2
-  // before signing (stake/withdraw flows get this from TransactionFooter).
-  if (!isCorrectNetworkSet.value) {
-    await eraWalletStore.setCorrectNetwork();
-    if (!isCorrectNetworkSet.value) {
-      networkSwitchError.value = new Error(
-        `Switch your wallet to ${selectedNetwork.value.name} to continue. ` +
-          "If your wallet does not support automatic switching, change the network manually and try again."
-      );
-      return;
-    }
-  }
-  networkSwitchError.value = undefined;
-  const receipt = await fn();
-  if (receipt) {
-    successMessage.value = message;
-  }
+const checkService = (end?: bigint) => {
+  resetService();
+  cursor.value = end;
+  checked.value = true;
+  return readService().catch(() => undefined);
 };
+watch(
+  [
+    () => onboardStore.account.address,
+    () => selectedNetwork.value.key,
+    () => earnStore.earnContracts?.issuer,
+    () => position.value?.serviceAvailable,
+  ],
+  () => {
+    resetService();
+    checked.value = false;
+    successMessage.value = "";
+  },
+  { flush: "sync" }
+);
+onScopeDispose(resetService);
 
 const activate = () => runAction(() => commitActivate(), "Pending weight activated — it now earns every period.");
 const claim = () =>
@@ -315,9 +366,21 @@ const claim = () =>
     const receiver = onboardStore.account.address as Address | undefined;
     if (!receiver) throw new Error("Wallet account is not available");
     return await commitClaim(receiver);
-  }, "Rewards claimed — zkSYS has been minted to your wallet.");
+  }, "Base rewards claimed.");
+const claimService = () => {
+  const quote = page.value;
+  if (!quote?.amount) return;
+  return runAction(async () => {
+    if (isBusy.value || page.value !== quote) return;
+    const receipt = await commitServiceClaim(quote);
+    if (!receipt || page.value !== quote) return;
+    await checkService(quote.to);
+    if (checked.value === false) return;
+    return receipt;
+  }, "Proving rewards claimed for the selected periods.");
+};
 const distribute = () =>
-  runAction(() => commitDistribute(), "Distribution synced — claimable balances now include closed periods.");
+  runAction(() => commitDistribute(), "Distribution advanced. Check whether more periods need syncing.");
 </script>
 
 <style lang="scss" scoped>

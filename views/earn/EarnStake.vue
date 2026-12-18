@@ -26,9 +26,8 @@
 
         <CommonAlert variant="info" size="sm" :icon="ClockIcon" class="mb-block-padding-1/2 sm:mb-block-gap">
           <p>
-            New stake goes through a {{ warmupPeriodsDisplay }}-period warm-up before it earns. It becomes active in
-            period {{ effectivePeriodDisplay }}<template v-if="warmupEta"> (~{{ warmupEta }})</template>, then needs a
-            one-click activation on the Earn page.
+            New stake has a {{ warmupPeriodsDisplay }}-period warm-up. You can activate your weight on the Earn page
+            from period {{ effectivePeriodDisplay }}<template v-if="warmupEta"> (~{{ warmupEta }})</template>.
           </p>
         </CommonAlert>
 
@@ -68,7 +67,7 @@
 
         <CommonAlert variant="neutral" size="sm" :icon="InformationCircleIcon" class="mt-block-gap">
           <p>
-            Staked {{ stakeSymbol }} stays withdrawable at any time. Your reward weight activates in period
+            Staked {{ stakeSymbol }} stays withdrawable at any time. You can activate your weight from period
             {{ effectivePeriodDisplay }}<template v-if="warmupEta"> (~{{ warmupEta }})</template>.
           </p>
         </CommonAlert>
@@ -109,9 +108,8 @@
           <CheckCircleIcon class="mx-auto h-14 w-14 text-success-600" aria-hidden="true" />
           <div class="mt-3 text-xl font-semibold">{{ stakedAmountDisplay }} {{ stakeSymbol }} staked</div>
           <p class="mt-2 text-neutral-700 dark:text-neutral-400">
-            Your reward weight is queued and becomes active in period {{ effectivePeriodDisplay
-            }}<template v-if="warmupEta"> (~{{ warmupEta }})</template>. Come back to the Earn page to activate it — it
-            will then earn every period until you withdraw.
+            Your reward weight is queued. Return to the Earn page from period {{ effectivePeriodDisplay
+            }}<template v-if="warmupEta"> (~{{ warmupEta }})</template> and select Activate to start earning.
           </p>
           <a
             v-if="transactionUrl"

@@ -12,7 +12,7 @@
 
 ## Development
 
-**Prerequisites:** Node.js 26.12.1 (see `.nvmrc`) and npm 11+
+**Prerequisites:** Node.js 26.15.1 (see `.nvmrc`) and npm 11+
 
 1. Clone the Portal repository and set it up:
    ```bash
@@ -101,6 +101,6 @@ Released under the [MIT License](https://github.com/syscoin/dapp-portal/blob/mai
 
 ## Manual Node deployment
 
-The live Nuxt server uses `Dockerfile.ssr`; the existing `Dockerfile` serves a static generated site. Both use patched Node 26 and should be built with `docker build --pull`. Keep existing public build inputs and runtime configuration when changing the runtime. A repository merge does not recreate manually deployed containers.
+The live Nuxt server uses `Dockerfile.ssr`; the existing `Dockerfile` serves a static generated site. Both pin Node 26.15.1 and should be built with `docker build --pull`. Keep existing public build inputs and runtime configuration when changing the runtime. A repository merge does not recreate manually deployed containers.
 
 The inherited Matter Labs publishing/Firebase jobs are restricted to that upstream repository. This fork has its own Node validation workflow and does not publish to Matter Labs projects.
