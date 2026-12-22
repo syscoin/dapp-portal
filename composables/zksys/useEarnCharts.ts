@@ -1,7 +1,7 @@
 import { decodeEventLog, formatUnits } from "viem";
 
 import { ZKSYS_ISSUER_ABI, ZKSYS_REWARD_WEIGHT_REGISTRY_ABI, ZKSYS_STAKING_VAULT_ABI } from "@/data/abis/zksysEarnAbi";
-import { fetchZkSysContractLogs, type ZkSysContractLog } from "@/utils/zksysBlockscout";
+import { fetchZkSysContractLogs, readIndexedHistory, type ZkSysContractLog } from "@/utils/zksysBlockscout";
 import { zkSysCumulativeScheduledRewards, zkSysPeriodAt } from "@/utils/zksysEarn";
 
 import type { ZkSysEarnStaticConfig } from "@/store/zksys/earn";
@@ -22,6 +22,22 @@ const BLOCK_TIMESTAMP_FETCH_LIMIT = 300;
 
 const toTokens = (amount: bigint) => Number(formatUnits(amount, 18));
 
+export function reconstructTotals(
+  snapshot: { total: bigint; timestampMs: number },
+  events: { timestampMs: number; delta: bigint }[]
+) {
+  let running = snapshot.total;
+  const points = [{ x: snapshot.timestampMs, y: toTokens(running) }];
+  for (const event of events.sort((a, b) => b.timestampMs - a.timestampMs)) {
+    if (event.timestampMs > snapshot.timestampMs) throw new Error("Event after history snapshot");
+    points.push({ x: event.timestampMs, y: toTokens(running) });
+    running -= event.delta;
+    if (running < 0n) throw new Error("Incomplete indexed history");
+  }
+  if (events.length) points.push({ x: events[events.length - 1].timestampMs, y: toTokens(running) });
+  return points.reverse();
+}
+
 export default () => {
   const earnStore = useZkSysEarnStore();
   const { selectedNetwork } = storeToRefs(useNetworkStore());
@@ -35,8 +51,8 @@ export default () => {
     if (!missingBlocks.length) return logs;
     if (missingBlocks.length > BLOCK_TIMESTAMP_FETCH_LIMIT) {
       // Keep the most recent events only rather than hammering the RPC.
-      const allowed = new Set(missingBlocks.sort((a, b) => (a > b ? -1 : 1)).slice(0, BLOCK_TIMESTAMP_FETCH_LIMIT));
-      logs = logs.filter((log) => log.timestampMs || allowed.has(log.blockNumber));
+      const earliest = missingBlocks.sort((a, b) => (a > b ? -1 : 1))[BLOCK_TIMESTAMP_FETCH_LIMIT - 1];
+      logs = logs.filter((log) => log.blockNumber >= earliest);
     }
 
     const client = earnStore.getEarnPublicClient();
@@ -97,10 +113,17 @@ export default () => {
       const contracts = earnStore.earnContracts;
       const apiUrl = l2BlockscoutApiUrl.value;
       if (!contracts || !apiUrl) return [];
-      await earnStore.requestNetworkStats();
-      const currentTotal = earnStore.networkStats?.totalStaked ?? 0n;
-
-      const logs = await resolveLogTimestamps(await fetchZkSysContractLogs(apiUrl, contracts.stakingVault));
+      const client = earnStore.getEarnPublicClient();
+      const snapshot = await readIndexedHistory(client, apiUrl, contracts.stakingVault, (blockNumber) =>
+        client.readContract({
+          address: contracts.stakingVault,
+          abi: ZKSYS_STAKING_VAULT_ABI,
+          functionName: "totalStaked",
+          blockNumber,
+        })
+      );
+      const logs = await resolveLogTimestamps(snapshot.logs);
+      if (client !== earnStore.getEarnPublicClient()) throw new Error("Staking network changed");
       type StakeEvent = { timestampMs: number; delta: bigint };
       const events: StakeEvent[] = [];
       for (const log of logs) {
@@ -117,18 +140,7 @@ export default () => {
         }
       }
 
-      // Newest first: subtract deltas to reconstruct running totals backwards.
-      events.sort((a, b) => b.timestampMs - a.timestampMs);
-      let running = currentTotal;
-      const points: TimeSeriesPoint[] = [{ x: Date.now(), y: toTokens(currentTotal) }];
-      for (const event of events) {
-        points.push({ x: event.timestampMs, y: toTokens(running) });
-        running -= event.delta;
-      }
-      if (events.length) {
-        points.push({ x: events[events.length - 1].timestampMs, y: toTokens(running) });
-      }
-      return points.reverse();
+      return reconstructTotals(snapshot, events);
     },
     { cache: 60_000 }
   );
@@ -203,13 +215,17 @@ export default () => {
       const apiUrl = l2BlockscoutApiUrl.value;
       if (!contracts || !apiUrl) return [];
       // Registry history must use the same basis as its WeightUpdated deltas.
-      const currentTotal = await earnStore.getEarnPublicClient().readContract({
-        address: contracts.rewardWeightRegistry,
-        abi: ZKSYS_REWARD_WEIGHT_REGISTRY_ABI,
-        functionName: "totalWeight",
-      });
-
-      const logs = await resolveLogTimestamps(await fetchZkSysContractLogs(apiUrl, contracts.rewardWeightRegistry));
+      const client = earnStore.getEarnPublicClient();
+      const snapshot = await readIndexedHistory(client, apiUrl, contracts.rewardWeightRegistry, (blockNumber) =>
+        client.readContract({
+          address: contracts.rewardWeightRegistry,
+          abi: ZKSYS_REWARD_WEIGHT_REGISTRY_ABI,
+          functionName: "totalWeight",
+          blockNumber,
+        })
+      );
+      const logs = await resolveLogTimestamps(snapshot.logs);
+      if (client !== earnStore.getEarnPublicClient()) throw new Error("Weight network changed");
       type WeightEvent = { timestampMs: number; delta: bigint };
       const events: WeightEvent[] = [];
       for (const log of logs) {
@@ -228,18 +244,7 @@ export default () => {
         }
       }
 
-      // Newest first: subtract deltas to reconstruct running totals backwards.
-      events.sort((a, b) => b.timestampMs - a.timestampMs);
-      let running = currentTotal;
-      const points: TimeSeriesPoint[] = [{ x: Date.now(), y: toTokens(currentTotal) }];
-      for (const event of events) {
-        points.push({ x: event.timestampMs, y: toTokens(running) });
-        running -= event.delta;
-      }
-      if (events.length) {
-        points.push({ x: events[events.length - 1].timestampMs, y: toTokens(running) });
-      }
-      return points.reverse();
+      return reconstructTotals(snapshot, events);
     },
     { cache: 60_000 }
   );

@@ -139,7 +139,7 @@ const issuanceData = computed<ChartData<"line"> | undefined>(() => {
         fill: false,
       },
       {
-        label: "Minted so far",
+        label: "Current net supply",
         data: [{ x: schedule.nowMs, y: schedule.mintedTokens }],
         borderColor: SUCCESS,
         backgroundColor: SUCCESS,
@@ -187,7 +187,7 @@ const issuanceOptions = computed<ChartOptions>(() => ({
 
 // --- Total staked ---
 const stakingData = computed<ChartData<"line"> | undefined>(() => {
-  const points = stakingHistory.value;
+  const points = stakingHistoryError.value ? undefined : stakingHistory.value;
   if (!points || points.length < 2) return undefined;
   return {
     datasets: [
@@ -250,7 +250,7 @@ const rewardsData = computed<ChartData<"bar"> | undefined>(() => {
 
 // --- Registered weight ---
 const weightData = computed<ChartData<"line"> | undefined>(() => {
-  const points = weightHistory.value;
+  const points = weightHistoryError.value ? undefined : weightHistory.value;
   if (!points || points.length < 2) return undefined;
   return {
     datasets: [

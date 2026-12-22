@@ -8,6 +8,7 @@ import {
   ZKSYS_STAKING_VAULT_ABI,
   ZKSYS_TOKEN_ABI,
 } from "@/data/abis/zksysEarnAbi";
+import { checkWithdrawal, type ReviewedWithdrawal } from "@/utils/gasTankWithdrawal";
 import { serviceClaimRequest, serviceRewards, type ServicePage } from "@/utils/serviceRewards";
 import { getSyscoinL2FeeOverrides } from "@/utils/syscoinBridge";
 import { wagmiConfig } from "~/data/wagmi";
@@ -146,7 +147,8 @@ export default () => {
   const commitEarnTransaction = async (
     earnAction: ZkSysEarnAction,
     request: EarnTransactionRequest,
-    page?: ServicePage
+    page?: ServicePage,
+    withdrawal?: ReviewedWithdrawal
   ) => {
     try {
       error.value = undefined;
@@ -159,6 +161,15 @@ export default () => {
       const network = selectedNetwork.value;
       const client = earnStore.getEarnPublicClient();
       const fee = await estimateFee(request, accountAddress);
+      if (earnAction === "withdrawGasTank") {
+        const credit = await client.readContract({
+          address: request.to,
+          abi: ZKSYS_GAS_TANK_ABI,
+          functionName: "creditOf",
+          args: [accountAddress],
+        });
+        checkWithdrawal(withdrawal, credit, fee.feeAmount);
+      }
       if (earnAction === "distribute") {
         const stats = await earnStore.requestNetworkStats({ force: true });
         if (!stats?.canCheckpoint || !earnStore.canDistribute || request.to !== requireContracts().issuer) {
@@ -306,8 +317,8 @@ export default () => {
       status.value = "not-started";
     }
   };
-  const commitWithdrawGasTank = (amount: bigint) =>
-    commitEarnTransaction("withdrawGasTank", buildRequest.withdrawGasTank(amount));
+  const commitWithdrawGasTank = (amount: bigint, source: ReviewedWithdrawal["source"]) =>
+    commitEarnTransaction("withdrawGasTank", buildRequest.withdrawGasTank(amount), undefined, { amount, source });
   const commitBurnSurplus = () => commitEarnTransaction("burnSurplus", buildRequest.burnSurplus());
 
   const estimateStakeFee = (amount: bigint) => estimateFee(buildRequest.stake(amount));

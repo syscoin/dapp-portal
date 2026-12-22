@@ -79,7 +79,13 @@
               <CommonButton size="sm" :disabled="isBusy" @click="closeForm()">Cancel</CommonButton>
             </div>
             <div class="form-sub">
-              <template v-if="amountError">{{ amountError }}</template>
+              <template v-if="feeUnavailable">
+                Fee unavailable.
+                <button type="button" class="form-max" :disabled="isBusy" @click="refreshWithdrawPrepayment()">
+                  Retry fee
+                </button>
+              </template>
+              <template v-else-if="amountError">{{ amountError }}</template>
               <template v-else-if="busyLabel">{{ busyLabel }}</template>
               <template v-else-if="mode === 'fund' && needsApproval">
                 Approve this amount of zkSYS, then confirm funding in your wallet.
@@ -90,7 +96,8 @@
               <template v-else-if="maxEstimateInProgress">Estimating the withdrawal fee…</template>
               <template v-else>
                 Withdrawable now: {{ zkSysFormatTokenCompact(maxAmount) }} ZKSYS
-                <template v-if="maxAmount < credit">
+                <template v-if="quote?.source === 'native'"> — the fee will be paid in native SYS. </template>
+                <template v-else-if="maxAmount < credit">
                   — a small reserve is kept for this transaction's fee, which is paid from your credit.
                 </template>
               </template>
@@ -160,6 +167,7 @@ import {
 import { formatUnits } from "viem";
 
 import useEarnTransactions from "@/composables/zksys/useEarnTransactions";
+import { withdrawalQuote } from "@/utils/gasTankWithdrawal";
 import { zkSysFormatTokenCompact } from "@/utils/zksysEarn";
 
 import type { Ref } from "vue";
@@ -252,50 +260,46 @@ const amountWei = computed(() => {
 // withdrawable.
 const withdrawPrepayment = ref<bigint | undefined>();
 const maxEstimateInProgress = ref(false);
-let prepaymentPromise: Promise<void> | undefined;
-const refreshWithdrawPrepayment = () => {
-  if (!prepaymentPromise) {
-    maxEstimateInProgress.value = true;
-    prepaymentPromise = estimateWithdrawGasTankFee(1n)
-      .then((fee) => {
-        withdrawPrepayment.value = fee.feeAmount;
-      })
-      .catch(() => {
-        // Estimate unavailable — withdrawMax falls back to the full credit.
-        withdrawPrepayment.value = undefined;
-      })
-      .finally(() => {
-        maxEstimateInProgress.value = false;
-        prepaymentPromise = undefined;
-      });
+let estimateId = 0;
+const refreshWithdrawPrepayment = async () => {
+  const id = ++estimateId;
+  withdrawPrepayment.value = undefined;
+  maxEstimateInProgress.value = true;
+  try {
+    const fee = await estimateWithdrawGasTankFee(1n);
+    if (id === estimateId) withdrawPrepayment.value = fee.feeAmount;
+  } catch {
+    // The fee source is unknown until a quote succeeds.
+  } finally {
+    if (id === estimateId) maxEstimateInProgress.value = false;
   }
-  return prepaymentPromise;
 };
-watch(mode, (next) => {
-  if (next === "withdraw" && credit.value > 0n) refreshWithdrawPrepayment();
-});
+const onboard = useOnboardStore();
+watch(
+  [
+    mode,
+    () => selectedNetwork.value.id,
+    () => onboard.account.address,
+    () => earnStore.gasTankAddress,
+    () => tank.value?.credit,
+  ],
+  () => {
+    ++estimateId;
+    withdrawPrepayment.value = undefined;
+    maxEstimateInProgress.value = false;
+    if (mode.value === "withdraw" && (tank.value?.credit ?? 0n) > 0n) refreshWithdrawPrepayment();
+  },
+  { flush: "sync" }
+);
 
-const withdrawMax = computed(() => {
-  const prepayment = withdrawPrepayment.value;
-  if (prepayment === undefined) return credit.value;
-  if (credit.value > prepayment * 2n) {
-    // Double buffer against fee drift between the estimate and signing.
-    return credit.value - prepayment * 2n;
-  }
-  if (credit.value >= prepayment) {
-    // The bootloader debits the tank whenever credit covers (>=) the
-    // prepayment, so equality still needs the reserve.
-    return credit.value - prepayment;
-  }
-  // Credit cannot cover the prepayment, so the fee is paid in native SYS and
-  // the full credit is withdrawable.
-  return credit.value;
-});
+const quote = computed(() => withdrawalQuote(credit.value, withdrawPrepayment.value));
+const withdrawMax = computed(() => quote.value?.maximum ?? 0n);
+const feeUnavailable = computed(
+  () => mode.value === "withdraw" && credit.value > 0n && !quote.value && !maxEstimateInProgress.value
+);
 const maxAmount = computed(() => (mode.value === "fund" ? walletBalance.value : withdrawMax.value));
-const setMaxAmount = async () => {
-  if (mode.value === "withdraw" && withdrawPrepayment.value === undefined) {
-    await refreshWithdrawPrepayment();
-  }
+const setMaxAmount = () => {
+  if (mode.value === "withdraw" && !quote.value) return;
   if (maxAmount.value) amount.value = formatUnits(maxAmount.value, 18);
 };
 const amountError = computed(() => {
@@ -303,6 +307,7 @@ const amountError = computed(() => {
   if (mode.value === "fund" && userPositionInProgress.value) return "Refreshing your wallet balance…";
   if (mode.value === "fund" && (userPositionError.value || !userPosition.value))
     return "Refresh your wallet balance to fund the gas tank.";
+  if (feeUnavailable.value) return "Fee unavailable. Retry the estimate.";
   if (!amount.value) return "";
   if (amountWei.value === 0n) return "Enter a valid amount";
   if (amountWei.value > maxAmount.value) {
@@ -340,13 +345,16 @@ const confirmAction = async () => {
   if (confirmDisabled.value || !mode.value) return;
   const requested = amountWei.value;
   const funding = mode.value === "fund";
+  const source = quote.value?.source;
+  const reviewId = estimateId;
   const receipt = await runAction(
     () => {
-      if (amountWei.value !== requested || confirmDisabled.value) {
+      if (amountWei.value !== requested || confirmDisabled.value || reviewId !== estimateId) {
         displayedError.value = new Error("The amount or balance changed. Review the transaction again.");
         return;
       }
-      return funding ? commitFundGasTank(requested) : commitWithdrawGasTank(requested);
+      if (funding) return commitFundGasTank(requested);
+      if (source) return commitWithdrawGasTank(requested, source);
     },
     funding
       ? "Gas tank funded — fees are now paid from your prepaid zkSYS while credit lasts."

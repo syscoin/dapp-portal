@@ -61,7 +61,7 @@ onBeforeUnmount(stopClock);
 const burnedSuffix = computed(() => {
   const burned = burnedTotal.value ?? 0n;
   if (burned === 0n) return "";
-  return ` · ${zkSysFormatTokenCompact(burned)} burned as gas`;
+  return ` · ${zkSysFormatTokenCompact(burned)} burned as gas in recent indexed transfers`;
 });
 
 const currentPeriodDisplay = computed(() => networkStats.value?.currentPeriod.toString() ?? "0");
