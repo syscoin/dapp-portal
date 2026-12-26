@@ -13,7 +13,7 @@ import { isAddress } from "viem";
 
 import { useSentryLogger } from "@/composables/useSentryLogger";
 import { wagmiConfig } from "@/data/wagmi";
-import { confirmedSupportedWallets, disabledWallets } from "@/data/wallets";
+import { disabledWallets, isConfirmedWallet, normalizeWalletName, paliMobileWallet } from "@/data/wallets";
 
 export const useOnboardStore = defineStore("onboard", () => {
   const portalRuntimeConfig = usePortalRuntimeConfig();
@@ -32,9 +32,8 @@ export const useOnboardStore = defineStore("onboard", () => {
   const walletNotSupported = computed(() => {
     if (walletWarningDisabled.value) return false;
     if (!walletName.value) return false;
-    return !confirmedSupportedWallets.find((wallet) => wallet === walletName.value);
+    return !isConfirmedWallet(walletName.value);
   });
-  const normalizeWalletName = (name?: string) => name?.replace(/ Wallet$/, "").trim() || undefined;
   const identifyWalletName = async () => {
     const { connector } = getAccount(wagmiConfig);
     const provider = await connector?.getProvider?.();
@@ -60,6 +59,7 @@ export const useOnboardStore = defineStore("onboard", () => {
   const web3modal = createWeb3Modal({
     wagmiConfig,
     projectId: portalRuntimeConfig.walletConnectProjectId!,
+    customWallets: [paliMobileWallet],
     termsConditionsUrl: "https://github.com/syscoin/dapp-portal",
     privacyPolicyUrl: "https://github.com/syscoin/dapp-portal",
     themeMode: selectedColorMode.value,
