@@ -40,7 +40,7 @@
       <!-- Gas tank (prepaid zkSYS gas) -->
       <template v-if="isConnected && isGasTankAvailable">
         <TypographyCategoryLabel>Gas tank</TypographyCategoryLabel>
-        <EarnGasTankCard />
+        <EarnGasTankCard :key="`${selectedNetwork.id}:${account.address}`" />
       </template>
 
       <!-- Network stats -->
@@ -63,8 +63,8 @@
       <TypographyCategoryLabel>Sentry nodes</TypographyCategoryLabel>
       <CommonContentBlock class="sentry-info">
         <p>
-          Sentry nodes registered on Syscoin L1 receive reward weight here automatically — no staking transaction
-          needed. Weight follows the same warm-up and activation flow as staked {{ stakeSymbol }}.
+          Link a unique NEVM address to your confirmed Sentry node on Syscoin L1. Once the zkSYS registry receives the
+          update, connect that account and select Activate after the warm-up. No extra stake is required.
         </p>
         <p class="mt-2">Longer-held collateral can earn additional reward weight at the network’s seniority rates.</p>
       </CommonContentBlock>
@@ -80,7 +80,7 @@ import useSentrySeniority from "@/composables/zksys/useSentrySeniority";
 const earnStore = useZkSysEarnStore();
 const { label: seniorityLabel, refresh: refreshSeniority } = useSentrySeniority();
 const onboardStore = useOnboardStore();
-const { isConnected } = storeToRefs(onboardStore);
+const { account, isConnected } = storeToRefs(onboardStore);
 const { selectedNetwork } = storeToRefs(useNetworkStore());
 const { isEarnAvailable, isGasTankAvailable, networkStatsError } = storeToRefs(earnStore);
 

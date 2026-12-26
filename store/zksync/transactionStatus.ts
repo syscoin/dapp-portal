@@ -1,8 +1,9 @@
 import { useStorage } from "@vueuse/core";
-import { decodeEventLog } from "viem";
+import { decodeEventLog, isAddress, isAddressEqual, zeroAddress, type Address, type TransactionReceipt } from "viem";
 import IZkSyncHyperchain from "zksync-ethers/abi/IZkSyncHyperchain.json";
 
 import {
+  SYSCOIN_BRIDGEHUB_ABI,
   SYSCOIN_L1_RECEIPT_TIMEOUT,
   SYSCOIN_L1_NULLIFIER_ABI,
   getSyscoinFinalizeWithdrawalParams,
@@ -58,9 +59,10 @@ export const useZkSyncTransactionStatusStore = defineStore("zkSyncTransactionSta
     )
   );
 
-  const getDepositL2TransactionHash = (l1Receipt: any) => {
+  const getDepositL2TransactionHash = (l1Receipt: TransactionReceipt, mailbox: Address) => {
     for (const log of l1Receipt.logs) {
       try {
+        if (log.removed || !isAddressEqual(log.address, mailbox)) continue;
         const { args, eventName } = decodeEventLog({
           abi: IZkSyncHyperchain,
           data: log.data,
@@ -86,19 +88,20 @@ export const useZkSyncTransactionStatusStore = defineStore("zkSyncTransactionSta
   };
   const isReceiptReverted = (status: unknown) => status === 0 || status === "0x0" || status === "reverted";
   const getDepositStatus = async (transaction: TransactionInfo) => {
-    // Get L1 transaction receipt with retry logic for consistency
+    const network = eraNetwork.value;
     const publicClient = onboardStore.getPublicClient();
     const l1Receipt = await retry(() =>
       publicClient.waitForTransactionReceipt({
         hash: transaction.transactionHash as Hash,
         // SYSCOIN: Tanenbaum L1 blocks are ~150s, so the default 180s
         // timeout can expire before the first confirmation is observable.
-        timeout: isSyscoinBridgeNetwork(eraNetwork.value) ? SYSCOIN_L1_RECEIPT_TIMEOUT : undefined,
+        timeout: isSyscoinBridgeNetwork(network) ? SYSCOIN_L1_RECEIPT_TIMEOUT : undefined,
       })
     );
 
-    // Create a copy to avoid mutating the input parameter
+    if (network !== eraNetwork.value) throw new Error("Deposit network changed during receipt lookup");
     const updatedTransaction = { ...transaction, info: { ...transaction.info } };
+    delete updatedTransaction.info.toTransactionHash;
 
     // If L1 transaction failed, mark the deposit as failed
     if (l1Receipt.status === "reverted") {
@@ -107,10 +110,33 @@ export const useZkSyncTransactionStatusStore = defineStore("zkSyncTransactionSta
       return updatedTransaction;
     }
 
-    // L1 transaction succeeded, extract L2 transaction hash from the same receipt
+    if (l1Receipt.status !== "success" || typeof l1Receipt.blockNumber !== "bigint") {
+      throw new Error("Incomplete L1 deposit receipt");
+    }
+
+    // SYSCOIN: the destination and Gateway mailboxes can both emit NewPriorityRequest
+    // in one receipt. Resolve the destination at the deposit block, independently of log order.
+    const provider = await providerStore.requestProvider();
+    const [l1ChainId, l2Network] = await Promise.all([publicClient.getChainId(), provider.getNetwork()]);
+    if (l1ChainId !== network.l1Network?.id || l2Network.chainId !== BigInt(network.id)) {
+      throw new Error("Deposit network does not match the selected L1 and L2");
+    }
+    const bridgehub = isSyscoinBridgeNetwork(network)
+      ? network.syscoinBridge.bridgehubAddress
+      : await provider.getBridgehubContractAddress();
+    if (!isAddress(bridgehub) || isAddressEqual(bridgehub, zeroAddress)) throw new Error("Invalid deposit Bridgehub");
+    const mailbox = await publicClient.readContract({
+      address: bridgehub,
+      abi: SYSCOIN_BRIDGEHUB_ABI,
+      functionName: "getZKChain",
+      args: [BigInt(network.id)],
+      blockNumber: l1Receipt.blockNumber,
+    });
+    if (!isAddress(mailbox) || isAddressEqual(mailbox, zeroAddress)) throw new Error("Invalid deposit mailbox");
+    if (network !== eraNetwork.value) throw new Error("Deposit network changed during mailbox lookup");
     let l2TransactionHash: Hash;
     try {
-      l2TransactionHash = getDepositL2TransactionHash(l1Receipt);
+      l2TransactionHash = getDepositL2TransactionHash(l1Receipt, mailbox);
     } catch {
       // SYSCOIN: a successful L1 deposit without a priority request hash cannot
       // be tracked to L2; keep it terminally failed instead of rejecting polling.
@@ -122,16 +148,15 @@ export const useZkSyncTransactionStatusStore = defineStore("zkSyncTransactionSta
     // successful L1 receipt means the operation is pending until L2 proves otherwise.
     updatedTransaction.info.failed = false;
     updatedTransaction.info.completed = false;
-    const provider = await providerStore.requestProvider();
     let l2TransactionReceipt;
     try {
       l2TransactionReceipt = await provider.getTransactionReceipt(l2TransactionHash);
     } catch (err) {
       // SYSCOIN: priority deposits can take longer than the UI estimate to
       // appear on L2. A missing L2 receipt is pending, not failed.
-      if (isTransactionNotFoundError(err as Error)) return updatedTransaction;
-      throw err;
+      if (!isTransactionNotFoundError(err as Error)) throw err;
     }
+    if (network !== eraNetwork.value) throw new Error("Deposit network changed during L2 receipt lookup");
     if (!l2TransactionReceipt) return updatedTransaction;
 
     updatedTransaction.info.toTransactionHash = l2TransactionHash;
